@@ -52,7 +52,10 @@ characters with real animation clips, built by the "rigged zombies" section of `
   the model, hierarchy preserved). `ZombieAnimator.cs` samples the clips with a PlayableGraph; the `enemy_*` models
   stay as the fallback, and the crawler and Broodmother keep their limb-swing rigs.
 - `--preview` also writes `zombies_poses.png` and `zombies_side.png` (each zombie in walk, run, attack, hit, spit
-  and death poses).
+  and death poses), and `<model>_turnaround.png` (rest pose front / side / back, to compare with a reference sheet).
+- Reference-sheet zombies (the 2026-12 model redo, starting with `zm_standard`) use the detailed parts
+  (`detailed_head`, `detailed_hands`, `boot`, `bare_foot`, `rolled_sleeves`, `veins`, `cargo_pockets`, `ring`) and a
+  per-model `Zombie.paint` hook that colours the hull by region (shirt, trousers, wound, open collar).
 
 ## Models
 

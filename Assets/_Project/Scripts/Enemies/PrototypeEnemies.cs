@@ -31,7 +31,7 @@ namespace Deadfall.Enemies
                 AttackRange = 1.6f, AttackDamage = 18f, AttackWindupSeconds = 0.55f, AttackRecoverSeconds = 0.8f,
                 StaggerThreshold = 55f, StaggerSeconds = 0.6f,
             },
-            EnemyBodyType.Standard, 1.8f, 0.35f, new Color(0.45f, 0.52f, 0.4f), threatCost: 1f, unlockSurge: 1, spawnWeight: 10f);
+            EnemyBodyType.Standard, 1.8f, 0.35f, new Color(0.6f, 0.63f, 0.46f), threatCost: 1f, unlockSurge: 1, spawnWeight: 10f);
 
         /// <summary>Fast and fragile: weaves while sprinting, then lunges. Punishes ignoring the flanks.</summary>
         public static EnemyDefinition Bolter => _bolter != null ? _bolter : _bolter = EnemyDefinition.CreateRuntime(
