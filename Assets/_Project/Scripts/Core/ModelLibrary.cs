@@ -14,10 +14,16 @@ namespace Deadfall.Core
     /// colours ("G_" ones glow), and the slots Skin, SkinDark, Accent and AccentDim are tinted by the caller. That keeps models
     /// working in URP builds (see <see cref="RuntimeMaterials"/>) whatever material the importer made.
     /// </para>
+    /// <para>
+    /// "T_name" materials are textured (for generated or hand-made models with real UVs): the albedo comes from
+    /// <c>Resources/Textures/Models/name_albedo</c> and, when present, the normal map from <c>name_normal</c>. A missing
+    /// albedo falls back to plain grey with a warning, so a model never renders pink.
+    /// </para>
     /// </summary>
     public static class ModelLibrary
     {
         private const string Folder = "Models/";
+        private const string TextureFolder = "Textures/Models/";
 
         /// <summary>Off: every caller keeps its primitive placeholder (debug comparison).</summary>
         public static bool Enabled = true;
@@ -25,6 +31,7 @@ namespace Deadfall.Core
         private static readonly Dictionary<string, GameObject> Prefabs = new Dictionary<string, GameObject>();
         private static readonly Dictionary<Color32, Material> Materials = new Dictionary<Color32, Material>();
         private static readonly Dictionary<Color32, Material> Glows = new Dictionary<Color32, Material>();
+        private static readonly Dictionary<string, Material> Textured = new Dictionary<string, Material>();
         private static readonly List<Material> Scratch = new List<Material>(8);
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
@@ -33,6 +40,7 @@ namespace Deadfall.Core
             Prefabs.Clear();
             Materials.Clear();
             Glows.Clear();
+            Textured.Clear();
             Enabled = true;
         }
 
@@ -124,8 +132,31 @@ namespace Deadfall.Core
         /// <summary>"G_RRGGBB" materials glow (emissive); everything else is plain lit.</summary>
         public static bool IsGlow(string materialName) => Clean(materialName).StartsWith("G_", StringComparison.Ordinal);
 
+        /// <summary>"T_name" materials use the texture set <c>Resources/Textures/Models/name_*</c>; returns "name" or null.</summary>
+        public static string TextureSetFor(string materialName)
+        {
+            string n = Clean(materialName);
+            return n.Length > 2 && n.StartsWith("T_", StringComparison.Ordinal) ? n.Substring(2) : null;
+        }
+
+        private static Material TexturedMaterial(string set)
+        {
+            if (Textured.TryGetValue(set, out Material m) && m != null) return m;
+            Texture2D albedo = Resources.Load<Texture2D>(TextureFolder + set + "_albedo");
+            Texture2D normal = Resources.Load<Texture2D>(TextureFolder + set + "_normal");
+            if (albedo == null) GameLog.Warn("Models", $"Texture '{set}_albedo' not found in Resources/{TextureFolder}; using plain grey.");
+            // UVs run 0..1 over the texture, so one tile per metre is a scale of 1.
+            m = RuntimeMaterials.CreateSurface(albedo, normal, albedo != null ? Color.white : new Color(0.6f, 0.6f, 0.6f),
+                tileMeters: 1f, smoothness: 0.15f, bumpScale: 1f);
+            m.name = "Model T_" + set;
+            Textured[set] = m;
+            return m;
+        }
+
         private static Material MaterialFor(string name, Func<string, Color?> tint)
         {
+            string set = TextureSetFor(name);
+            if (set != null) return TexturedMaterial(set);
             Color32 key = ColorForName(name, tint);
             bool glow = IsGlow(name);
             Dictionary<Color32, Material> cache = glow ? Glows : Materials;

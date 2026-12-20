@@ -30,7 +30,7 @@ namespace Deadfall.Player
         {
             switch (def != null ? def.ContentId : null)
             {
-                case "weapon.halberd_ar": return M(-0.032f, 0.40f, -0.045f, 0.164f, 0.019f, "att_ext_mag_curved", 1f, "att_fast_mag", 1f);
+                case "weapon.halberd_ar": return M(-0.005f, 0.40f, -0.07f, 0.16f, 0.024f, "att_ext_mag_curved", 1f, "att_fast_mag", 1f);
                 case "weapon.breacher_12": return M(-0.035f, 0.70f, 0f, 0f, 0.03f, null, 1f, null, 1f);
                 case "weapon.ranger_9": return M(-0.022f, 0.165f, -0.12f, 0.009f, 0.018f, "att_ext_mag_stick", 0.6f, null, 1f);
                 case "weapon.wasp_smg": return M(-0.028f, 0.26f, -0.04f, 0.1625f, 0.022f, "att_ext_mag_stick", 1f, "att_fast_mag", 0.9f);

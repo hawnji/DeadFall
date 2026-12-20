@@ -30,7 +30,7 @@ namespace Deadfall.Player
             {
                 // The models carry no sights, optics or muzzle devices (they're attachments now): the unaided line
                 // runs just over the top of each gun, so nothing on the model rises into the view when aiming.
-                case "weapon.halberd_ar": return new Sight { LineY = 0.07f, RailY = 0.052f, RailZ = 0.15f };
+                case "weapon.halberd_ar": return new Sight { LineY = 0.085f, RailY = 0.066f, RailZ = 0.15f }; // generated model (rail top 0.066, rear sight cut off)
                 case "weapon.breacher_12": return new Sight { LineY = 0.051f, RailY = 0.046f, RailZ = 0.14f };
                 case "weapon.ranger_9": return new Sight { LineY = 0.05f, RailY = 0.044f, RailZ = 0.09f };
                 case "weapon.wasp_smg": return new Sight { LineY = 0.058f, RailY = 0.052f, RailZ = 0.115f };

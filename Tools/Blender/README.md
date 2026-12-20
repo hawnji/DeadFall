@@ -75,3 +75,21 @@ characters with real animation clips, built by the "rigged zombies" section of `
 | `prop_relay`, `prop_switch` | `DoorSwitch` bodies (the lamp and lever stay game-built) |
 | `supply_cache` | `SupplyCache` |
 | `weapon_halberd_ar`, `weapon_breacher_12`, `weapon_ranger_9`, `weapon_saber_7`, `weapon_wasp_smg`, `weapon_anvil_lmg`, `weapon_tether_cleaver`, `weapon_mule_launcher` | `WeaponViewmodel` (first person) and `WeaponDrop` (pickups). Named after the weapon's content id; origin at the rear of the receiver, barrel along +Z, muzzle tip where the placeholder muzzle was |
+
+## Generated models (ComfyUI image-to-3D)
+
+`import_generated.py` turns a textured GLB made from a reference sheet (Hunyuan3D, TRELLIS...) into a rigged zombie:
+
+```
+blender -b --factory-startup --python Tools/Blender/import_generated.py -- --glb zm_standard.glb --name zm_standard --brighten 1.6 --preview /tmp/gen
+```
+
+- Scales it to `--height` (1.8 m), welds loose triangles, decimates to `--tris` (12000), unwraps again and bakes the
+  colour and normal detail to `--tex` (2048) maps. Generated materials are often metallic: they're baked as non-metals.
+  `--brighten` lifts a dark texture (1.0 = unchanged).
+- Finds the joints on the A-pose mesh (arms are traced slice by slice beside the body, so a hand by the thigh doesn't
+  grab the leg), weights it to the zombie skeleton, swings the arms forward to the zombie rest pose and adds all 8 clips.
+- Writes `Resources/Models/<name>.fbx` with one material `T_<name>`, plus `Resources/Textures/Models/<name>_albedo.png`
+  and `_normal.png`. `ModelLibrary` loads `T_` materials from those textures; `Editor/ModelTextureImporter` imports
+  `*_normal` as normal maps. Textured models ignore the Skin tint, so variant colours don't show on them.
+- `build_models.py` skips a zombie that has a generated albedo, so a full rebuild doesn't overwrite it (`--force` does).

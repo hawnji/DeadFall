@@ -362,6 +362,8 @@ namespace Deadfall.Enemies
             string zm = RiggedModelFor(_definition.BodyType);
             // The Orderly has its own model (scrubs, mask, restraints) on the Specimen frame.
             if (_definition.IsBoss && _definition.BossKind == SpecimenKind.Orderly && ModelLibrary.Has("zm_orderly")) zm = "zm_orderly";
+            // The Stalker has its own model (hooded, charred) on the Lean frame, built at the Lean's 1.65 m like zm_lean.
+            if (_definition.ContentId == "enemy.stalker" && ModelLibrary.Has("zm_stalker")) zm = "zm_stalker";
             GameObject model = zm != null && ModelLibrary.Has(zm) ? ModelLibrary.Spawn(zm, _visual, tint, keepAnimator: true) : null;
             if (model != null)
             {
@@ -449,9 +451,25 @@ namespace Deadfall.Enemies
         /// </summary>
         private void FitHeadToModel(GameObject model, string zm)
         {
-            if (!HeadOf(zm, out float h0, out float hunch, out Vector3 size)) return;
             Transform head = _visual.Find("Head");
             if (head == null || head.GetComponent<Hurtbox>() == null) return;
+            // Generated models (Tools/Blender/import_generated.py) carry a "HeadMarker" under the Head bone: centred on
+            // the scanned head, scaled to its size. Built models use the table below.
+            Transform marker = FindDeep(model.transform, "HeadMarker");
+            if (marker != null && marker.parent != null)
+            {
+                Vector3 ls = marker.lossyScale;
+                float d = Mathf.Max(Mathf.Abs(ls.x), Mathf.Abs(ls.y), Mathf.Abs(ls.z)) * 1.1f;
+                head.SetParent(marker.parent, false);
+                head.localPosition = marker.localPosition;
+                head.localRotation = Quaternion.identity;
+                Vector3 ps = marker.parent.lossyScale;
+                head.localScale = Vector3.one * (d / Mathf.Max(0.0001f, Mathf.Max(Mathf.Abs(ps.x), Mathf.Abs(ps.y), Mathf.Abs(ps.z))));
+                Renderer hr = head.GetComponent<Renderer>();
+                if (hr != null) hr.enabled = false;
+                return;
+            }
+            if (!HeadOf(zm, out float h0, out float hunch, out Vector3 size)) return;
             SkinnedMeshRenderer skin = null;
             int bone = -1;
             foreach (SkinnedMeshRenderer smr in model.GetComponentsInChildren<SkinnedMeshRenderer>(true))
@@ -483,6 +501,17 @@ namespace Deadfall.Enemies
             // HideExcept skipped it (it was outside the model then); it's a hurtbox, not art.
             Renderer r = head.GetComponent<Renderer>();
             if (r != null) r.enabled = false;
+        }
+
+        private static Transform FindDeep(Transform t, string name)
+        {
+            if (t.name == name) return t;
+            for (int i = 0; i < t.childCount; i++)
+            {
+                Transform f = FindDeep(t.GetChild(i), name);
+                if (f != null) return f;
+            }
+            return null;
         }
 
         /// <summary>The rigged zm_* model with animation clips for a body type (built at the same nominal size as

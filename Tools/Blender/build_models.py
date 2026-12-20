@@ -2,7 +2,7 @@
 Builds Project Deadfall's low-poly models and exports them as FBX into Assets/_Project/Resources/Models.
 
 Run headless (no Blender UI needed):
-    blender -b --factory-startup --python Tools/Blender/build_models.py -- [--preview out_folder] [--only name,name]
+    blender -b --factory-startup --python Tools/Blender/build_models.py -- [--preview out_folder] [--only name,name] [--force]
 
 Conventions (see Tools/Blender/README.md):
 - Every coordinate in this file is in UNITY space: +X right, +Y up, +Z forward, metres. Helpers convert to Blender.
@@ -2655,7 +2655,7 @@ def export_zombie(arm):
     bpy.context.view_layer.objects.active = arm
     path = os.path.join(OUT, arm.name + ".fbx")
     bpy.ops.export_scene.fbx(
-        filepath=path, use_selection=True, object_types={'ARMATURE', 'MESH'},
+        filepath=path, use_selection=True, object_types={'ARMATURE', 'MESH', 'EMPTY'},
         apply_unit_scale=True, apply_scale_options='FBX_SCALE_ALL',
         axis_forward='-Z', axis_up='Y', bake_space_transform=False,
         mesh_smooth_type='FACE', use_mesh_modifiers=False, add_leaf_bones=False,
@@ -3500,7 +3500,7 @@ ATTACHMENTS = [att_red_dot, att_holo, att_sniper_scope, att_compensator, att_lon
 # Mount points per gun (Unity space): rail (y, z) from WeaponSights; muzzle (y, z) and barrel diameter; underbarrel
 # clamp (y, z). Used only to lay the attachments onto the guns for the review renders.
 MOUNTS = {
-    "weapon_halberd_ar":    dict(rail=(0.052, 0.15), muzzle=(0.02, 0.65), bore=0.019, under=(-0.032, 0.40)),
+    "weapon_halberd_ar":    dict(rail=(0.066, 0.15), muzzle=(0.02, 0.65), bore=0.024, under=(-0.005, 0.40)),
     "weapon_breacher_12":   dict(rail=(0.046, 0.14), muzzle=(0.02, 0.8), bore=0.03, under=(-0.035, 0.7)),
     "weapon_ranger_9":      dict(rail=(0.044, 0.09), muzzle=(0.02, 0.2415), bore=0.018, under=(-0.022, 0.165)),
     "weapon_wasp_smg":      dict(rail=(0.052, 0.115), muzzle=(0.02, 0.42), bore=0.022, under=(-0.028, 0.26)),
@@ -3670,8 +3670,14 @@ def main():
     bpy.ops.wm.read_factory_settings(use_empty=True)
     os.makedirs(OUT, exist_ok=True)
     built = []
+    tex_dir = os.path.join(ROOT, "Assets", "_Project", "Resources", "Textures", "Models")
     for b in BUILDERS + ATTACHMENTS:
         model = b()
+        if os.path.exists(os.path.join(tex_dir, model.name + "_albedo.png")) and "--force" not in argv:
+            print("skipped", model.name, "(a generated model from import_generated.py replaces it; --force rebuilds it)")
+            for p in model.parts:
+                bpy.data.objects.remove(p, do_unlink=True)
+            continue
         if only and model.name not in only:
             for p in model.parts:
                 bpy.data.objects.remove(p, do_unlink=True)
@@ -3683,7 +3689,10 @@ def main():
     zombies = []
     for b in ZOMBIES:
         z = b()
-        if only and z.name not in only:
+        generated = os.path.exists(os.path.join(tex_dir, z.name + "_albedo.png")) and "--force" not in argv
+        if generated and not (only and z.name not in only):
+            print("skipped", z.name, "(a generated model from import_generated.py replaces it; --force rebuilds it)")
+        if (only and z.name not in only) or generated:
             for p in z.extras.parts:
                 bpy.data.objects.remove(p, do_unlink=True)
             continue
@@ -3705,4 +3714,5 @@ def main():
                 print("preview", p)
 
 
-main()
+if __name__ == "__main__":
+    main()
