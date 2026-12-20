@@ -2,7 +2,7 @@
 Builds Project Deadfall's low-poly models and exports them as FBX into Assets/_Project/Resources/Models.
 
 Run headless (no Blender UI needed):
-    blender -b --factory-startup --python Tools/Blender/build_models.py -- [--preview out_folder] [--only name,name]
+    blender -b --factory-startup --python Tools/Blender/build_models.py -- [--preview out_folder] [--only name,name] [--force]
 
 Conventions (see Tools/Blender/README.md):
 - Every coordinate in this file is in UNITY space: +X right, +Y up, +Z forward, metres. Helpers convert to Blender.
@@ -27,8 +27,8 @@ OUT = os.path.join(ROOT, "Assets", "_Project", "Resources", "Models")
 
 # Preview colours for the tinted slots (the game replaces them).
 PREVIEW = {
-    "Skin": (0.45, 0.52, 0.40),
-    "SkinDark": (0.27, 0.31, 0.24),
+    "Skin": (0.60, 0.63, 0.46),
+    "SkinDark": (0.36, 0.38, 0.28),
     "Accent": (0.95, 0.65, 0.20),
     "AccentDim": (0.57, 0.39, 0.12),
 }
@@ -1594,6 +1594,7 @@ class Zombie:
         self.shirt, self.short_pants, self.sleeves = shirt, short_pants, sleeves
         self.cloth, self.pants, self.tears = CLOTH, CLOTH_DARK, True  # shirt / trouser colours; torn shirt
         self.radius_override = {}
+        self.paint = None  # optional (bone, t, unity_point, default_mat) -> mat, for per-model hull colouring
         self.extras = Model(name + "_extras")  # primitive factory; parts are bound to self.bone
         self.bound = {}
         self.bone = None
@@ -1765,6 +1766,8 @@ class Zombie:
             elif bone.startswith(("UpperArm", "LowerArm")):
                 bruise = math.sin(u[0] * 53.0) * math.sin(u[1] * 47.0 + u[2] * 31.0)
                 mat = "SkinDark" if bruise > 0.75 else "Skin"
+            if self.paint is not None:
+                mat = self.paint(bone, t, u, mat)
             poly.material_index = slot(mat)
         return o
 
@@ -1865,12 +1868,316 @@ def weight_by_distance(o, segs):
 # Built at the prototype definition's height / radius for the body (the same as the enemy_* models), with the
 # glowing weak points where the hurtboxes are (Enemy.BuildVisual).
 
+# ----------------------------------------------------------------------------------------------- detailed parts
+# Shared by the reference-sheet zombies (the 2026-12 model redo): a shaped face, open hands with fingers, a boot or a
+# bare foot, rolled sleeves, an untucked shirt hem, cargo pockets and veins. All bound rigidly to one bone each.
+
+HUSK_SHIRT = "C_6A6966"
+HUSK_SHIRT_D = "C_56554F"
+KHAKI = "C_9A8556"
+KHAKI_D = "C_7A6A45"
+BOOT = "C_6A4628"
+BOOT_SOLE = "C_2B231C"
+HAIR = "C_2A231C"
+BLOOD = "C_5E1612"
+BLOOD_WET = "C_8C1F1A"
+MILKY = "C_E2E4DA"
+VEIN = "C_5D4766"
+LIP = "C_3E2222"
+TEETH = "C_B3A987"
+BUTTON = "C_3A3936"
+
+
+def _noise(u, a=41.0, b=37.0, c=23.0, o=1.3):
+    return math.sin(u[0] * a + o) * math.sin(u[1] * b + u[2] * c)
+
+
+def ring(m, centre, rx, rz, y0, y1, mat, segments=20, jag=0.0, gaps=(), seed=0.0, flare=1.03):
+    """An open tube (no caps) around centre from y0 down to y1 (Unity), elliptical rx x rz. jag cuts the bottom
+    edge into ragged teeth; gaps are (angle_deg, half_width_deg) where the bottom edge rides up (tears); flare widens
+    the bottom edge sideways (a shirt hem hanging over the hips)."""
+    me = bpy.data.meshes.new("ring")
+    bm = bmesh.new()
+    top, bot = [], []
+    for i in range(segments):
+        a = 2 * math.pi * i / segments
+        x, z = centre[0] + math.sin(a) * rx, centre[2] + math.cos(a) * rz
+        drop = jag * (0.5 + 0.5 * math.sin(i * 2.7 + seed) * math.cos(i * 1.3 + seed * 2))
+        deg = math.degrees(a)
+        for g, hw in gaps:
+            dd = abs((deg - g + 180) % 360 - 180)
+            if dd < hw:
+                drop -= (y0 - y1) * 0.7 * (1 - dd / hw)
+        top.append(bm.verts.new(to_b((x, y0, z))))
+        bx = centre[0] + (x - centre[0]) * flare
+        bot.append(bm.verts.new(to_b((bx, y1 - drop, centre[2] + (z - centre[2]) * 1.03))))
+    for i in range(segments):
+        j = (i + 1) % segments
+        bm.faces.new([top[i], top[j], bot[j], bot[i]])
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces[:])
+    for f in bm.faces:  # outward
+        c = f.calc_center_median()
+        cb = to_b(centre)
+        if f.normal.dot(Vector((c.x - cb.x, c.y - cb.y, 0))) < 0:
+            f.normal_flip()
+    bm.to_mesh(me)
+    bm.free()
+    o = bpy.data.objects.new("ring", me)
+    bpy.context.scene.collection.objects.link(o)
+    o.data.materials.append(material(mat))
+    sol = o.modifiers.new("thick", 'SOLIDIFY')
+    sol.thickness = 0.008
+    bpy.ops.object.select_all(action='DESELECT')
+    o.select_set(True)
+    bpy.context.view_layer.objects.active = o
+    bpy.ops.object.modifier_apply(modifier=sol.name)
+    for poly in o.data.polygons:
+        poly.use_smooth = True
+    m._add(o)
+    return o
+
+
+def detailed_head(z, hair=HAIR, eyes=MILKY, gaunt=True, blood=True):
+    """Shaped head on the Head bone: cranium, lower face, chin, brow, sunken cheeks, eye sockets with milky eyes,
+    nose, ears, a bloody mouth and messy hair clumps. Returns the head centre (Unity)."""
+    k = z.k
+    a, b = Vector(z.J["head"]), Vector(z.J["head_top"])
+    c = a + (b - a) * 0.45 + Vector((0, 0, 0.01 * k))
+    e = z.extras
+
+    def P(x, y, zz):
+        return (c.x + x * k, c.y + y * k, c.z + zz * k)
+
+    def S(x, y, zz):
+        return (x * k, y * k, zz * k)
+
+    with z.on("Head"):
+        z.add(e.sph, P(0, 0.025, -0.01), S(0.19, 0.205, 0.215), "Skin", segments=16)          # cranium
+        z.add(e.sph, P(0, -0.045, 0.03), S(0.15, 0.15, 0.17), "Skin", segments=14)            # lower face
+        z.add(e.sph, P(0, -0.105, 0.07), S(0.075, 0.05, 0.065), "Skin", segments=10)          # chin
+        z.add(e.box, P(0, 0.04, 0.088), S(0.15, 0.026, 0.04), "Skin", bevel=0.01 * k)         # brow ridge
+        for s in (-1, 1):
+            z.add(e.sph, P(s * 0.036, 0.012, 0.086), S(0.054, 0.04, 0.03), "SkinDark", segments=10)   # socket
+            z.add(e.sph, P(s * 0.036, 0.012, 0.096), S(0.034, 0.026, 0.016), eyes, segments=10)       # eye
+            if gaunt:
+                z.add(e.sph, P(s * 0.058, -0.045, 0.06), S(0.035, 0.05, 0.03), "SkinDark", segments=8)  # hollow
+            z.add(e.sph, P(s * 0.098, 0.0, -0.005), S(0.022, 0.06, 0.04), "Skin", segments=8)       # ear
+        z.add(e.box, P(0, -0.012, 0.108), S(0.024, 0.05, 0.03), "Skin", rot=(-14, 0, 0), bevel=0.008 * k)  # nose
+        z.add(e.sph, P(0, -0.035, 0.118), S(0.032, 0.022, 0.022), "Skin", segments=8)        # nose tip
+        z.add(e.box, P(0, -0.07, 0.108), S(0.05, 0.016, 0.012), LIP, bevel=0.004 * k)        # mouth
+        z.add(e.box, P(0, -0.066, 0.111), S(0.036, 0.006, 0.006), TEETH, bevel=0.0)
+        if blood:
+            z.add(e.box, P(0, -0.08, 0.106), S(0.044, 0.01, 0.01), BLOOD_WET, bevel=0.003 * k)  # lower lip
+            z.add(e.box, P(0.004, -0.1, 0.101), S(0.026, 0.022, 0.008), BLOOD, bevel=0.003 * k)  # chin smear
+            z.add(e.limb, P(-0.012, -0.09, 0.107), P(-0.014, -0.125, 0.093), S(0.008, 0.006, 0), BLOOD_WET)  # drip
+        if hair:
+            z.add(e.sph, P(0, 0.06, -0.025), S(0.205, 0.17, 0.215), hair, segments=14)          # hair cap
+            n = 0
+            for ring_y, count, rad in ((0.12, 6, 0.05), (0.095, 10, 0.085), (0.055, 12, 0.1), (0.015, 8, 0.1)):
+                for i in range(count):
+                    ang = 2 * math.pi * i / count + ring_y * 9
+                    if ring_y < 0.07 and math.cos(ang) > 0.45:
+                        continue  # keep the forehead clear
+                    base = Vector(P(math.sin(ang) * rad, ring_y, -0.025 + math.cos(ang) * rad))
+                    out = (base - Vector(P(0, 0.02, -0.025))).normalized()
+                    out = (out + Vector((0, -0.9, 0))).normalized()  # clumps hang down and out
+                    tip = base + out * (0.035 + 0.012 * (n % 3)) * k
+                    z.add(e.cone, tuple((base + tip) / 2), S(0.05, 0.045 + 0.012 * (n % 3), 0.035), hair,
+                          rot=(math.degrees(math.atan2(math.hypot(out.x, out.z), out.y)),
+                               math.degrees(math.atan2(out.x, out.z)), 0), segments=5)
+                    n += 1
+    return c
+
+
+def detailed_hands(z, tip=BLOOD, mat="Skin"):
+    """Open hands with four curled fingers and a thumb, blood under the nails."""
+    k = z.k * z.limb
+    e = z.extras
+    for side, s in (("L", -1), ("R", 1)):
+        w, t = Vector(z.J["wrist" + side]), Vector(z.J["hand" + side])
+        d = (t - w).normalized()
+        across = d.cross(Vector((0, 1, 0))).normalized()
+        down = across.cross(d).normalized()
+        if down.y > 0:
+            down = -down
+        with z.on("Hand." + side):
+            palm_end = w + d * 0.085 * k
+            z.add(e.limb, tuple(w - d * 0.03 * k), tuple(w + d * 0.02 * k), (0.065 * k, 0.05 * k), mat, kind="cyl")  # wrist
+            z.add(e.limb, tuple(w - d * 0.005), tuple(palm_end), (0.08 * k, 0.038 * k), mat)
+            for f, (off, ln) in enumerate(((-0.027, 0.07), (-0.009, 0.08), (0.009, 0.077), (0.027, 0.06))):
+                base = palm_end + across * off * k * s
+                mid = base + d * ln * 0.55 * k + down * 0.012 * k
+                end = mid + (d * 0.6 + down * 0.8).normalized() * ln * 0.45 * k
+                z.add(e.limb, tuple(base - d * 0.01 * k), tuple(mid), (0.018 * k, 0.017 * k), mat)
+                z.add(e.limb, tuple(mid), tuple(end), (0.016 * k, 0.015 * k), mat)
+                z.add(e.limb, tuple(end - (end - mid) * 0.25), tuple(end + (end - mid) * 0.08), (0.017 * k, 0.016 * k), tip)
+            tb = w + d * 0.025 * k - across * 0.04 * k * s
+            tm = tb + (d * 0.7 - across * s * 0.3 + down * 0.3).normalized() * 0.045 * k
+            te = tm + (d + down * 0.5).normalized() * 0.035 * k
+            z.add(e.limb, tuple(tb), tuple(tm), (0.022 * k, 0.02 * k), mat)
+            z.add(e.limb, tuple(tm), tuple(te), (0.019 * k, 0.018 * k), mat)
+
+
+def boot(z, side, mat=BOOT, sole=BOOT_SOLE):
+    k = z.k * z.limb
+    e = z.extras
+    a, t = Vector(z.J["ankle" + side]), Vector(z.J["toe" + side])
+    mz = (a.z + t.z) / 2
+    with z.on("Foot." + side):
+        z.add(e.box, (a.x, 0.075 * k, mz - 0.01 * k), (0.11 * k, 0.1 * k, 0.24 * k), mat, bevel=0.025 * k)   # upper
+        z.add(e.sph, (a.x, 0.055 * k, t.z + 0.01 * k), (0.11 * k, 0.07 * k, 0.1 * k), mat, segments=10)    # toe cap
+        z.add(e.box, (a.x, 0.015 * k, mz + 0.005 * k), (0.12 * k, 0.03 * k, 0.29 * k), sole, bevel=0.01 * k)  # sole
+        z.add(e.cyl, (a.x, 0.14 * k, a.z), (0.115 * k, 0.09 * k, 0.115 * k), mat, segments=10, smooth=True)  # shaft
+        z.add(e.cyl, (a.x, 0.19 * k, a.z), (0.12 * k, 0.018 * k, 0.12 * k), sole, segments=10, smooth=True)  # collar
+        for i in range(3):  # laces
+            z.add(e.box, (a.x, (0.1 + i * 0.03) * k, a.z + 0.06 * k - i * 0.004 * k), (0.05 * k, 0.008 * k, 0.012 * k),
+                  BOOT_SOLE, bevel=0.0)
+
+
+def bare_foot(z, side, toe_tip=BLOOD):
+    k = z.k * z.limb
+    e = z.extras
+    a, t = Vector(z.J["ankle" + side]), Vector(z.J["toe" + side])
+    with z.on("Foot." + side):
+        z.add(e.sph, (a.x, 0.05 * k, a.z - 0.02 * k), (0.075 * k, 0.08 * k, 0.09 * k), "Skin", segments=10)  # heel
+        z.add(e.box, (a.x, 0.035 * k, (a.z + t.z) / 2), (0.09 * k, 0.055 * k, 0.2 * k), "Skin", bevel=0.02 * k)
+        z.add(e.cyl, (a.x, 0.1 * k, a.z), (0.07 * k, 0.12 * k, 0.07 * k), "Skin", segments=10, smooth=True)    # ankle
+        for i, (dx, ln) in enumerate(((-0.032, 0.035), (-0.016, 0.03), (0.0, 0.028), (0.016, 0.026), (0.03, 0.022))):
+            x = a.x + dx * k * (1 if side == "R" else -1)
+            z0 = t.z + 0.01 * k
+            z.add(e.sph, (x, 0.02 * k, z0 + ln * 0.5 * k), ((0.022 if i == 0 else 0.016) * k, 0.02 * k, ln * k), "Skin",
+                  segments=8)
+            z.add(e.sph, (x, 0.024 * k, z0 + ln * 0.95 * k), (0.012 * k, 0.008 * k, 0.01 * k), toe_tip, segments=6)
+
+
+def rolled_sleeves(z, mat, at=0.25):
+    """Cuff rolls on the forearms at fraction `at` from the elbow (the hull paints the sleeve above it)."""
+    k = z.k * z.limb
+    for side in ("L", "R"):
+        el, wr = Vector(z.J["elbow" + side]), Vector(z.J["wrist" + side])
+        p = el + (wr - el) * at
+        d = (wr - el).normalized()
+        r = z.radius("elbow" + side)[0] * 1.0 + 0.016 * k
+        with z.on("LowerArm." + side):
+            z.add(z.extras.limb, tuple(p - d * 0.03 * k), tuple(p + d * 0.03 * k), (r * 2, r * 2), mat, kind="cyl")
+
+
+def veins(z, mat=VEIN):
+    """Thin raised veins along the top of each forearm and up the neck."""
+    k = z.k
+    for side, s in (("L", -1), ("R", 1)):
+        el, wr = Vector(z.J["elbow" + side]), Vector(z.J["wrist" + side])
+        d = (wr - el).normalized()
+        across = d.cross(Vector((0, 1, 0))).normalized()
+        up = across.cross(d).normalized()
+        if up.y < 0:
+            up = -up
+        with z.on("LowerArm." + side):
+            for j, (ang0, ang1) in enumerate(((-30, 10), (25, -15), (70, 40))):
+                pts = []
+                for i, f in enumerate((0.32, 0.5, 0.68, 0.88)):
+                    ang = math.radians(ang0 + (ang1 - ang0) * i / 3 + (8 if i % 2 else -8))
+                    r = (z.radius("elbow" + side)[0] * (1 - f) + z.radius("wrist" + side)[0] * f) * z.limb * 0.86
+                    pts.append(el + (wr - el) * f + (up * math.cos(ang) + across * math.sin(ang) * s) * r)
+                for p0, p1 in zip(pts, pts[1:]):
+                    z.add(z.extras.limb, tuple(p0), tuple(p1), (0.007 * k, 0.005 * k), mat)
+    nb, nt = Vector(z.J["uchest"]), Vector(z.J["head"])
+    with z.on("Neck"):
+        for s in (-1, 1):
+            p0 = nb + (nt - nb) * 0.15 + Vector((s * 0.045 * k, 0, 0.035 * k))
+            p1 = nb + (nt - nb) * 0.95 + Vector((s * 0.035 * k, 0, 0.04 * k))
+            z.add(z.extras.limb, tuple(p0), tuple(p1), (0.008 * k, 0.006 * k), mat)
+
+
+def cargo_pockets(z, mat, flap):
+    k = z.k * z.limb
+    for side, s in (("L", -1), ("R", 1)):
+        hp, kn = Vector(z.J["hip" + side]), Vector(z.J["knee" + side])
+        p = hp + (kn - hp) * 0.5
+        r = z.radius("hip" + side)[0] * 0.5 + z.radius("knee" + side)[0] * 0.5
+        with z.on("UpperLeg." + side):
+            z.add(z.extras.box, (p.x + s * (r * 0.74 + 0.006 * k), p.y, p.z), (0.026 * k, 0.15 * k, 0.12 * k), mat,
+                  bevel=0.012 * k)
+            z.add(z.extras.box, (p.x + s * (r * 0.74 + 0.02 * k), p.y + 0.07 * k, p.z), (0.012 * k, 0.035 * k, 0.125 * k),
+                  flap, bevel=0.004 * k)
+
+
 def zm_standard():
-    z = Zombie("zm_standard", 1.8)
-    z.head()
-    z.hands()
-    z.shoes()
-    z.rags()
+    """The Husk, from the 2026-12 reference sheet: an ordinary infected man in a torn grey work shirt with rolled
+    sleeves and chest pockets, untucked over khaki cargo trousers; one brown work boot (right), the left foot bare.
+    Mottled skin with dark veins, milky eyes, messy dark hair, blood on the mouth and fingertips, and a bite wound
+    through a tear in the shirt on the left side."""
+    z = Zombie("zm_standard", 1.8, limb=1.0)
+    z.cloth, z.pants, z.tears = HUSK_SHIRT, KHAKI, False
+    z.radius_override.update({"hipL": (0.1, 0.1), "hipR": (0.1, 0.1), "kneeL": (0.074, 0.074), "kneeR": (0.074, 0.074),
+                              "ankleL": (0.064, 0.064), "ankleR": (0.064, 0.064), "hips": (0.18, 0.125)})
+    J = z.J
+    chest_front = J["chest"][2]
+
+    def paint(bone, t, u, mat):
+        n = _noise(u)
+        if bone in ("Hips", "Spine"):
+            # Bite wound through the tear on the left side, above the hip.
+            d = ((u[0] + 0.17) / 0.07) ** 2 + ((u[1] - 1.02) / 0.1) ** 2 + (u[2] / 0.12) ** 2
+            if d < 1.0 + 0.3 * n:
+                return BLOOD_WET if d < 0.35 else BLOOD if d < 0.7 else "SkinDark"
+        if bone == "Hips":
+            return HUSK_SHIRT if u[1] > 0.95 else (KHAKI_D if n > 0.8 else KHAKI)
+        if bone in ("Spine", "Chest"):
+            # Open collar: a V of skin at the top front.
+            if bone == "Chest" and u[2] > chest_front and u[1] > 1.36 and abs(u[0]) < 0.012 + (u[1] - 1.36) * 0.55:
+                return "Skin"
+            return HUSK_SHIRT_D if n > 0.82 else HUSK_SHIRT
+        if bone.startswith("UpperArm"):
+            return HUSK_SHIRT
+        if bone.startswith("LowerArm"):
+            return HUSK_SHIRT if t < 0.22 else ("SkinDark" if n > 0.85 else "Skin")
+        if bone.startswith(("UpperLeg", "LowerLeg")):
+            return KHAKI_D if n > 0.78 else KHAKI
+        if bone == "Neck":
+            return "Skin" if u[1] > 1.47 * z.k or u[2] > J["uchest"][2] + 0.04 else HUSK_SHIRT
+        return mat
+
+    z.paint = paint
+    detailed_head(z)
+    detailed_hands(z)
+    boot(z, "R")
+    bare_foot(z, "L")
+    rolled_sleeves(z, HUSK_SHIRT)
+    veins(z)
+    cargo_pockets(z, KHAKI, KHAKI_D)
+    k = z.k
+    hp = J["hips"]
+    with z.on("Hips"):
+        # Untucked shirt hem, torn up on the left side over the wound.
+        z.add(ring, z.extras, (0, 0, hp[2] + 0.005), 0.174 * k, 0.13 * k, 0.99 * k, 0.85 * k, HUSK_SHIRT, segments=24,
+             jag=0.03 * k, gaps=((-90, 40),), seed=0.7, flare=1.14)
+    uc = Vector(J["uchest"])
+    with z.on("Chest"):
+        rc = z.radius("chest")
+        for s in (-1, 1):
+            # Chest pockets with flaps, and the collar points.
+            z.add(z.extras.box, (s * 0.085 * k, 1.315 * k, chest_front + rc[1] * 0.93), (0.085 * k, 0.1 * k, 0.014 * k),
+                  HUSK_SHIRT, bevel=0.004 * k)
+            z.add(z.extras.box, (s * 0.085 * k, 1.36 * k, chest_front + rc[1] * 0.97), (0.09 * k, 0.03 * k, 0.012 * k),
+                  HUSK_SHIRT_D, bevel=0.004 * k)
+            z.add(z.extras.box, (s * 0.05 * k, uc.y + 0.035 * k, uc.z + 0.07 * k), (0.06 * k, 0.01 * k, 0.06 * k),
+                  HUSK_SHIRT, rot=(55, s * -25, s * 20), bevel=0.004 * k)
+        for i in range(4):  # buttons down the placket
+            y = (1.33 - i * 0.075) * k
+            z.add(z.extras.sph, (0.012 * k, y, chest_front + rc[1] * (0.98 - i * 0.02)), (0.012 * k, 0.012 * k, 0.008 * k),
+                  BUTTON, segments=6)
+    with z.on("Neck"):
+        z.add(z.extras.limb, tuple(uc + Vector((0, -0.02 * k, 0.0))), tuple(Vector(J["head"]) + Vector((0, 0.06 * k, 0.03 * k))),
+              (0.105 * k, 0.1 * k), "Skin", kind="cyl")
+        # Collar band round the back of the neck.
+        z.add(z.extras.limb, tuple(uc + Vector((-0.07 * k, 0.03 * k, -0.02 * k))),
+              tuple(uc + Vector((0.07 * k, 0.03 * k, -0.02 * k))), (0.05 * k, 0.05 * k), HUSK_SHIRT, kind="cyl")
+    for side in ("L", "R"):
+        an = Vector(J["ankle" + side])
+        with z.on("LowerLeg." + side):  # bunched trouser hem
+            z.add(ring, z.extras, (an.x, 0, an.z), 0.058 * k, 0.06 * k, 0.17 * k, 0.07 * k if side == "R" else 0.085 * k, KHAKI,
+                 segments=14, jag=0.015 * k, seed=1.9 if side == "L" else 0.4)
     return z
 
 
@@ -2348,7 +2655,7 @@ def export_zombie(arm):
     bpy.context.view_layer.objects.active = arm
     path = os.path.join(OUT, arm.name + ".fbx")
     bpy.ops.export_scene.fbx(
-        filepath=path, use_selection=True, object_types={'ARMATURE', 'MESH'},
+        filepath=path, use_selection=True, object_types={'ARMATURE', 'MESH', 'EMPTY'},
         apply_unit_scale=True, apply_scale_options='FBX_SCALE_ALL',
         axis_forward='-Z', axis_up='Y', bake_space_transform=False,
         mesh_smooth_type='FACE', use_mesh_modifiers=False, add_leaf_bones=False,
@@ -2421,6 +2728,62 @@ def preview_zombies(arms, out_dir, side=False):
         bpy.data.objects.remove(o, do_unlink=True)
     bpy.data.objects.remove(cam, do_unlink=True)
     return path
+
+
+def preview_turnaround(arms, out_dir):
+    """Rest-pose front / side / back of each zombie, to set beside its reference sheet (<name>_turnaround.png)."""
+    scene = bpy.context.scene
+    scene.render.engine = 'BLENDER_WORKBENCH'
+    scene.display.shading.light = 'STUDIO'
+    scene.display.shading.color_type = 'MATERIAL'
+    scene.display.shading.show_cavity = True
+    scene.display.shading.show_shadows = False
+    scene.display.shading.show_object_outline = False
+    paths = []
+    for arm in arms:
+        for o in list(scene.objects):
+            o.hide_render = True
+        k = arm.get("zm_k", 1.0)
+        h = 1.8 * k
+        gap = 1.1 * k
+        temp = []
+        for col, yaw in enumerate((0.0, -90.0, 180.0)):  # front, the model's left side, back
+            a = arm.copy()
+            a.data = arm.data
+            a.animation_data_clear()
+            scene.collection.objects.link(a)
+            body = arm.children[0]
+            b = body.copy()
+            b.data = body.data
+            b.parent = a
+            b.modifiers["rig"].object = a
+            scene.collection.objects.link(b)
+            a.hide_render = b.hide_render = False
+            for pb in a.pose.bones:
+                pb.rotation_mode = 'QUATERNION'
+                pb.rotation_quaternion = (1, 0, 0, 0)
+                pb.location = (0, 0, 0)
+            a.location = (col * gap, 0, 0)
+            a.rotation_euler = (0, 0, math.radians(yaw))  # models face Blender -Y, towards the camera
+            temp += [a, b]
+        bpy.context.view_layer.update()
+        bpy.ops.object.camera_add()
+        cam = bpy.context.active_object
+        cam.data.type = 'ORTHO'
+        cam.data.ortho_scale = max(3 * gap, h * 16 / 9) * 1.02
+        cam.location = (gap, -10.0, h / 2)
+        cam.rotation_euler = (math.radians(90), 0, 0)
+        scene.camera = cam
+        scene.render.resolution_x = 1360
+        scene.render.resolution_y = 768
+        path = os.path.join(out_dir, arm.name + "_turnaround.png")
+        scene.render.filepath = path
+        bpy.ops.render.render(write_still=True)
+        paths.append(path)
+        for o in temp:
+            bpy.data.objects.remove(o, do_unlink=True)
+        bpy.data.objects.remove(cam, do_unlink=True)
+    return paths
 
 
 
@@ -3137,7 +3500,7 @@ ATTACHMENTS = [att_red_dot, att_holo, att_sniper_scope, att_compensator, att_lon
 # Mount points per gun (Unity space): rail (y, z) from WeaponSights; muzzle (y, z) and barrel diameter; underbarrel
 # clamp (y, z). Used only to lay the attachments onto the guns for the review renders.
 MOUNTS = {
-    "weapon_halberd_ar":    dict(rail=(0.052, 0.15), muzzle=(0.02, 0.65), bore=0.019, under=(-0.032, 0.40)),
+    "weapon_halberd_ar":    dict(rail=(0.066, 0.15), muzzle=(0.02, 0.65), bore=0.024, under=(-0.005, 0.40)),
     "weapon_breacher_12":   dict(rail=(0.046, 0.14), muzzle=(0.02, 0.8), bore=0.03, under=(-0.035, 0.7)),
     "weapon_ranger_9":      dict(rail=(0.044, 0.09), muzzle=(0.02, 0.2415), bore=0.018, under=(-0.022, 0.165)),
     "weapon_wasp_smg":      dict(rail=(0.052, 0.115), muzzle=(0.02, 0.42), bore=0.022, under=(-0.028, 0.26)),
@@ -3307,8 +3670,14 @@ def main():
     bpy.ops.wm.read_factory_settings(use_empty=True)
     os.makedirs(OUT, exist_ok=True)
     built = []
+    tex_dir = os.path.join(ROOT, "Assets", "_Project", "Resources", "Textures", "Models")
     for b in BUILDERS + ATTACHMENTS:
         model = b()
+        if os.path.exists(os.path.join(tex_dir, model.name + "_albedo.png")) and "--force" not in argv:
+            print("skipped", model.name, "(a generated model from import_generated.py replaces it; --force rebuilds it)")
+            for p in model.parts:
+                bpy.data.objects.remove(p, do_unlink=True)
+            continue
         if only and model.name not in only:
             for p in model.parts:
                 bpy.data.objects.remove(p, do_unlink=True)
@@ -3320,7 +3689,10 @@ def main():
     zombies = []
     for b in ZOMBIES:
         z = b()
-        if only and z.name not in only:
+        generated = os.path.exists(os.path.join(tex_dir, z.name + "_albedo.png")) and "--force" not in argv
+        if generated and not (only and z.name not in only):
+            print("skipped", z.name, "(a generated model from import_generated.py replaces it; --force rebuilds it)")
+        if (only and z.name not in only) or generated:
             for p in z.extras.parts:
                 bpy.data.objects.remove(p, do_unlink=True)
             continue
@@ -3338,6 +3710,9 @@ def main():
         if zombies:
             print("preview", preview_zombies(zombies, preview_path))
             print("preview", preview_zombies(zombies, preview_path, side=True))
+            for p in preview_turnaround(zombies, preview_path):
+                print("preview", p)
 
 
-main()
+if __name__ == "__main__":
+    main()

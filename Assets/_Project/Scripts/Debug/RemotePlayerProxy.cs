@@ -33,6 +33,14 @@ namespace Deadfall.DebugTools
         // Animation rig (player_body / player_head children): legs, torso and the arms holding the weapon.
         private Transform _thighL, _thighR, _shinL, _shinR, _torso, _arms;
         private Vector3 _armsRest;
+        // Skinned player_body (generated model on the zombie skeleton): spine and chest carry the aim, the neck undoes
+        // the sprint lean, and the weapon hangs from the WeaponMount empty under the Chest bone.
+        private bool _skinned;
+        private Transform _chest, _neck, _weaponMount;
+        private Quaternion _restChest, _restNeck, _cChest, _cNeck, _mountRest;
+        /// <summary>The skinned model's arms hold the weapon at low ready: turned this far left of the aim and angled
+        /// this far down (import_generated.HOLD_YAW / HOLD_PITCH).</summary>
+        private const float HoldYaw = 30f, HoldPitch = 35f;
         // Per part: rest local rotation and the turn from character axes into the part's parent axes (FBX import can
         // give rig children their own axes), so poses below are written as plain pitch/yaw/roll on the character.
         private Quaternion _restThighL, _restThighR, _restShinL, _restShinR, _restTorso, _restArms;
@@ -176,12 +184,14 @@ namespace Deadfall.DebugTools
             // Blender models (T-58): the body follows crouching, the head/arms/rifle pitch with the aim.
             Color accent = color;
             GameObject bodyModel = ModelLibrary.Spawn("player_body", root.transform, slot => ModelLibrary.SlotFromAccent(slot, accent));
-            GameObject headModel = ModelLibrary.Spawn("player_head", aim, slot => ModelLibrary.SlotFromAccent(slot, accent));
-            if (bodyModel != null && headModel != null)
+            bool skinned = bodyModel != null && FindChild(bodyModel.transform, "Hips") != null;
+            GameObject headModel = skinned ? null : ModelLibrary.Spawn("player_head", aim, slot => ModelLibrary.SlotFromAccent(slot, accent));
+            if (bodyModel != null && (skinned || headModel != null))
             {
                 proxy._bodyModel = bodyModel.transform;
                 proxy._hasModels = true;
-                proxy.BindRig(bodyModel.transform, headModel.transform);
+                if (skinned) proxy.BindSkeleton(bodyModel.transform);
+                else proxy.BindRig(bodyModel.transform, headModel.transform);
                 proxy.SetWeapon(WeaponCatalog.HalberdAR); // until their first state message says otherwise
                 body.GetComponent<Renderer>().enabled = false;
                 head.GetComponent<Renderer>().enabled = false;
@@ -215,8 +225,15 @@ namespace Deadfall.DebugTools
             if (!_hasModels || def == null || def == _weaponShown) return;
             if (_weaponModel != null) Destroy(_weaponModel);
             _weaponShown = def;
-            _weaponModel = ModelLibrary.Spawn(def.ContentId.Replace('.', '_'), _arms != null ? _arms : _aim, slot => ModelLibrary.SlotFromAccent(slot, def.PlaceholderColor));
-            if (_weaponModel != null && _arms != null)
+            Transform holder = _skinned ? (_weaponMount != null ? _weaponMount : _chest) : _arms != null ? _arms : _aim;
+            _weaponModel = ModelLibrary.Spawn(def.ContentId.Replace('.', '_'), holder, slot => ModelLibrary.SlotFromAccent(slot, def.PlaceholderColor));
+            if (_weaponModel != null && _skinned)
+            {
+                // At low ready in both hands: turned left and angled down at rest (the chest then carries the aim).
+                _weaponModel.transform.localRotation = _mountRest * Quaternion.Euler(HoldPitch, -HoldYaw, 0f);
+                if (_weaponMount == null) _weaponModel.transform.localPosition = _mountRest * new Vector3(0.2f, -0.05f, 0.2f);
+            }
+            else if (_weaponModel != null && _arms != null)
             {
                 // Under the arms so it moves with them; placed as if the arms were at rest.
                 Quaternion restWorld = _arms.parent.rotation * _restArms;
@@ -252,6 +269,31 @@ namespace Deadfall.DebugTools
             Bind(_torso, transform, out _restTorso, out _cTorso);
             Bind(_arms, _aim, out _restArms, out _cArms);
             if (_arms != null) _armsRest = _arms.localPosition;
+        }
+
+        /// <summary>Generated player_body: legs, spine, chest and neck bones of the zombie skeleton (no clips).</summary>
+        private void BindSkeleton(Transform body)
+        {
+            _skinned = true;
+            _thighL = FindChild(body, "UpperLeg.L");
+            _thighR = FindChild(body, "UpperLeg.R");
+            _shinL = FindChild(body, "LowerLeg.L");
+            _shinR = FindChild(body, "LowerLeg.R");
+            _torso = FindChild(body, "Spine");
+            _chest = FindChild(body, "Chest");
+            _neck = FindChild(body, "Neck");
+            _weaponMount = FindChild(body, "WeaponMount");
+            Bind(_thighL, transform, out _restThighL, out _cThighL);
+            Bind(_thighR, transform, out _restThighR, out _cThighR);
+            Bind(_shinL, transform, out _restShinL, out _cShinL);
+            Bind(_shinR, transform, out _restShinR, out _cShinR);
+            Bind(_torso, transform, out _restTorso, out _cTorso);
+            Bind(_chest, transform, out _restChest, out _cChest);
+            Bind(_neck, transform, out _restNeck, out _cNeck);
+            Transform holder = _weaponMount != null ? _weaponMount : _chest;
+            _mountRest = holder != null ? Quaternion.Inverse(holder.rotation) * transform.rotation : Quaternion.identity;
+            // Bones move the mesh well outside its import bounds when crouched or lying down.
+            foreach (SkinnedMeshRenderer smr in body.GetComponentsInChildren<SkinnedMeshRenderer>(true)) smr.updateWhenOffscreen = true;
         }
 
         private static void Bind(Transform part, Transform frame, out Quaternion rest, out Quaternion c)
@@ -365,10 +407,19 @@ namespace Deadfall.DebugTools
             float bob = Mathf.Abs(Mathf.Cos(_gait)) * 0.035f * move;
             _bodyModel.localScale = Vector3.one;
             _bodyModel.localPosition = new Vector3(0f, bob - 0.4f * _crouchPose, 0f);
-            if (_torso != null)
+            float twist = Mathf.Sin(_gait) * 6f * move * (1f - _aimPose);
+            float lean = 10f * _sprintPose + 4f * move + 35f * _crouchPose - 6f * _airPose;
+            if (_torso != null) Pose(_torso, _restTorso, _cTorso, lean, twist, 0f);
+
+            // Skinned model: the chest takes the rest of the aim pitch (the weapon and arms hang from it); sprinting
+            // drops the weapon across the body and the neck keeps the head on the aim.
+            if (_skinned && _chest != null)
             {
-                float twist = Mathf.Sin(_gait) * 6f * move * (1f - _aimPose);
-                Pose(_torso, _restTorso, _cTorso, 10f * _sprintPose + 4f * move + 35f * _crouchPose - 6f * _airPose, twist, 0f);
+                // Aiming raises the weapon out of the low ready: the chest turns right and back by the hold angles so
+                // it points down the aim.
+                float sprintDrop = 25f * _sprintPose - HoldPitch * _aimPose, turn = -30f * _sprintPose + HoldYaw * _aimPose;
+                Pose(_chest, _restChest, _cChest, _pitch - lean + sprintDrop, -twist + turn, 0f);
+                Pose(_neck, _restNeck, _cNeck, -sprintDrop, -turn, 0f);
             }
 
             // Arms (with the weapon): shouldered toward the eye line when aiming, lowered and angled across the chest

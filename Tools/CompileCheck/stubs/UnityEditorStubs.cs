@@ -87,3 +87,21 @@ namespace UnityEditor.Build.Reporting
         public BuildSummary summary => default;
     }
 }
+
+namespace UnityEditor
+{
+    public class AssetImporter : UnityEngine.Object { }
+    public enum TextureImporterType { Default = 0, NormalMap = 1 }
+    public class TextureImporter : AssetImporter
+    {
+        public TextureImporterType textureType { get; set; }
+        public bool sRGBTexture { get; set; }
+        public bool mipmapEnabled { get; set; }
+        public int maxTextureSize { get; set; }
+    }
+    public class AssetPostprocessor
+    {
+        public string assetPath { get; }
+        public AssetImporter assetImporter { get; }
+    }
+}
