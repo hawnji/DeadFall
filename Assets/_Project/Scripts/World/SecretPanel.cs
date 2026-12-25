@@ -13,6 +13,7 @@ namespace Deadfall.World
     {
         public const float MaxHealth = 40f;
         private float _health = MaxHealth;
+        internal PassageKit.PanelRig Visual;
         private int _connection;
         private NavMeshObstacle _obstacle;
 
@@ -31,6 +32,12 @@ namespace Deadfall.World
 
         /// <summary>Raised where the panel broke from damage (offline or on the host).</summary>
         public static event Action<SecretPanel> BrokenByDamage;
+        public static event Action<SecretPanel> DentedByDamage;
+
+        public void Dent()
+        {
+            if (!IsBroken) Visual?.Hit(false);
+        }
 
         public static SecretPanel Create(Vector3 center, bool alongX, float width, float height, Material material, Transform parent)
         {
@@ -57,7 +64,12 @@ namespace Deadfall.World
             if (IsBroken || info.Amount <= 0f) return 0f;
             float applied = Mathf.Min(_health, info.Amount);
             _health -= applied;
-            if (_health <= 0f)
+            if (_health > 0f)
+            {
+                Dent();
+                DentedByDamage?.Invoke(this);
+            }
+            else
             {
                 Break();
                 BrokenByDamage?.Invoke(this);
@@ -66,10 +78,11 @@ namespace Deadfall.World
         }
 
         /// <summary>Opens the vent (also used when the host says it broke).</summary>
-        public void Break()
+        public void Break(bool animate = true)
         {
             if (IsBroken) return;
             IsBroken = true;
+            Visual?.Hit(true, animate);
             _health = 0f;
             gameObject.SetActive(false);
         }

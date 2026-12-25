@@ -27,11 +27,12 @@ namespace Deadfall.Game
     }
 
     /// <summary>
-    /// An objective object: primitive parts for colliders and the status light, dressed with a Blender model. Pressing F asks the <see cref="ObjectiveDirector"/>
+    /// An objective object: primitive colliders and fallback status lights, dressed with a Blender model. Pressing F asks the <see cref="ObjectiveDirector"/>
     /// (host-authoritative) to use it; the director syncs its progress and state to every peer by <see cref="Id"/>.
     /// </summary>
     public sealed class ObjectiveProp : MonoBehaviour, IInteractable
     {
+        private ObjectiveMotion _motion;
         private Renderer _light;
         private Material _lightMaterial;
         // Stand-in-range objectives: a glowing ring on the floor at the channel range (ObjectiveRules.ChannelRange).
@@ -106,15 +107,14 @@ namespace Deadfall.Game
                     p._light = Part(root.transform, new Vector3(0.45f, 1.1f, 0.31f), new Vector3(0.12f, 0.2f, 0.02f), new Color(1f, 0.85f, 0.1f), false);
                     break;
             }
-            if (p._light != null)
-            {
-                p._lightMaterial = RuntimeMaterials.CreateLit(p._light.sharedMaterial.color);
-                p._light.sharedMaterial = p._lightMaterial;
-            }
-            // Blender model (obj_*) over the placeholder parts. The parts keep their colliders, and the status light
-            // stays visible because its colour shows progress.
+            // Keep collision on the original solids. The fitted indicators replace the stand-in light cubes.
             GameObject model = ModelLibrary.Spawn(ModelId(kind), root.transform);
-            if (model != null) ModelLibrary.HideExcept(root.transform, model.transform, r => r == p._light);
+            if (model != null)
+            {
+                ModelLibrary.HideExcept(root.transform, model.transform);
+                p._motion = new ObjectiveMotion(p, model.transform);
+            }
+            else if (p._light != null) p._lightMaterial = p._light.sharedMaterial;
             InteractGlow.AddRainbow(root, () => !p.Done);
             if (p.IsChannel) p.BuildRing();
             return p;
@@ -147,6 +147,7 @@ namespace Deadfall.Game
 
         private void Update()
         {
+            _motion?.Tick(Time.deltaTime);
             if (_ring == null) return;
             if (Done)
             {
@@ -193,17 +194,29 @@ namespace Deadfall.Game
             return go.GetComponent<Renderer>();
         }
 
-        public void SetHealth01(float value) => Health01 = Mathf.Clamp01(value);
+        public void SetHealth01(float value)
+        {
+            Health01 = Mathf.Clamp01(value);
+            if (Kind == ObjectivePropKind.CryoContainer) _motion?.Pose();
+        }
 
-        public void SetState(float progress01, bool started, bool done)
+        public void SetState(float progress01, bool started, bool done, bool firstSnapshot = false)
         {
             Progress01 = Mathf.Clamp01(progress01);
             Started = started;
             if (done && !Done)
             {
                 Done = true;
-                if (Kind == ObjectivePropKind.SampleCase || Kind == ObjectivePropKind.Keycard) gameObject.SetActive(false);
+                if (_ring != null) _ring.SetActive(false);
+                if (Kind == ObjectivePropKind.SampleCase || Kind == ObjectivePropKind.Keycard)
+                {
+                    foreach (Collider c in GetComponentsInChildren<Collider>()) c.enabled = false;
+                    if (_motion == null) gameObject.SetActive(false);
+                }
             }
+            _motion?.Pose();
+            // Joining after acceptance should not replay a pickup that may be minutes old.
+            if (firstSnapshot && Done && !IsChannel) _motion?.Tick(2f);
             if (_lightMaterial != null)
                 RuntimeMaterials.SetColor(_lightMaterial, Done ? new Color(0.2f, 1f, 0.3f) : Started ? Color.Lerp(Color.red, Color.yellow, Progress01) : _lightMaterial.color);
         }

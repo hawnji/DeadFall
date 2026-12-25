@@ -7,7 +7,7 @@ namespace Deadfall.Player
     /// <summary>
     /// Where each weapon model's sights are (model space, from Tools/Blender/build_models.py), so aiming down sights
     /// puts the sight line exactly on the screen centre: the aim point the shots go to, and the HUD's aiming dot.
-    /// The models have no sights of their own; fitted optics (Red Dot, Holo Scope, Sniper Scope) sit on the receiver and raise the sight line to their own.
+    /// Fitted optics use their own sight line measured from the rail, replacing removable irons.
     /// </summary>
     public static class WeaponSights
     {
@@ -28,18 +28,17 @@ namespace Deadfall.Player
             string id = def != null ? def.ContentId : null;
             switch (id)
             {
-                // The models carry no sights, optics or muzzle devices (they're attachments now): the unaided line
-                // runs just over the top of each gun, so nothing on the model rises into the view when aiming.
-                case "weapon.halberd_ar": return new Sight { LineY = 0.085f, RailY = 0.066f, RailZ = 0.15f }; // generated model (rail top 0.066, rear sight cut off)
-                case "weapon.breacher_12": return new Sight { LineY = 0.051f, RailY = 0.046f, RailZ = 0.14f };
-                case "weapon.ranger_9": return new Sight { LineY = 0.05f, RailY = 0.044f, RailZ = 0.09f };
-                case "weapon.wasp_smg": return new Sight { LineY = 0.058f, RailY = 0.052f, RailZ = 0.115f };
-                case "weapon.anvil_lmg": return new Sight { LineY = 0.095f, RailY = 0.087f, RailZ = 0.2f };
-                case "weapon.mule_launcher": return new Sight { LineY = 0.115f, RailY = 0.105f, RailZ = 0.12f };
-                case "weapon.vesper_dmr": return new Sight { LineY = 0.074f, RailY = 0.052f, RailZ = 0.15f }; // clears the stock's cheek riser (top 0.066)
-                case "weapon.bulldog_44": return new Sight { LineY = 0.054f, RailY = 0.047f, RailZ = 0.11f };
-                case "weapon.hailstorm": return new Sight { LineY = 0.058f, RailY = 0.05f, RailZ = 0.18f };
-                case "weapon.kestrel_pdw": return new Sight { LineY = 0.072f, RailY = 0.065f, RailZ = 0.12f };
+                // Halberd aperture centre and post tip in halberd_irons().
+                case "weapon.halberd_ar": return new Sight { LineY = 0.107f, RailY = 0.066f, RailZ = 0.15f };
+                case "weapon.breacher_12": return new Sight { LineY = 0.061f, RailY = 0.053f, RailZ = 0.122f };
+                case "weapon.ranger_9": return new Sight { LineY = 0.052f, RailY = 0.044f, RailZ = 0.05f };
+                case "weapon.wasp_smg": return new Sight { LineY = 0.094f, RailY = 0.061f, RailZ = 0.145f };
+                case "weapon.anvil_lmg": return new Sight { LineY = .116f, RailY = .087f, RailZ = .172f };
+                case "weapon.mule_launcher": return new Sight { LineY = .143f, RailY = .115f, RailZ = .156f };
+                case "weapon.vesper_dmr": return new Sight { LineY = .092f, RailY = .064f, RailZ = .145f };
+                case "weapon.bulldog_44": return new Sight { LineY = .057f, RailY = .044f, RailZ = .092f };
+                case "weapon.hailstorm": return new Sight { LineY = .099f, RailY = .07f, RailZ = .159f };
+                case "weapon.kestrel_pdw": return new Sight { LineY = .1165f, RailY = .096f, RailZ = .115f };
                 default: return new Sight { LineY = 0.06f, RailY = 0.05f, RailZ = 0.12f };
             }
         }

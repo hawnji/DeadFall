@@ -22,6 +22,7 @@ import bmesh
 import bpy
 from mathutils import Matrix, Vector
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 OUT = os.path.join(ROOT, "Assets", "_Project", "Resources", "Models")
 
@@ -1044,8 +1045,7 @@ def prop_rubble():
 # ----------------------------------------------------------------------------------------------- weapons
 # First-person and pickup models, built from extruded side outlines (prof) with faceted chamfers.
 # Origin = the viewmodel's model origin (rear of the receiver, at the grip line); the barrel runs along +Z and the
-# muzzle tip sits exactly where WeaponViewmodel puts the muzzle (y 0.02; z 0.65 rifle/heavy, 0.8 shotgun,
-# 0.24 pistol, 0.42 SMG, 0.9 LMG, 0.8 melee tip), so muzzle flashes and tracers line up.
+# muzzle tip matches WeaponViewmodel.MuzzlePoint so muzzle flashes and tracers line up.
 # Weapons have fixed materials (wood, steel, polymer) rather than the tint slots: they are the game's centrepiece.
 
 WOOD_W = "C_8C4826"        # warm stock wood
@@ -1086,469 +1086,197 @@ def curved_mag(m, top_rear, top_front, drop, sweep, flare, half, mat, steps=7):
     return m.sym(front + list(reversed(rear)), half, mat, chamfer=0.003)
 
 
+def halberd_irons(m, black, steel, edge):
+    """One removable assembly. Aperture centre and flat blade tip share WeaponSights.LineY."""
+    line = 0.107
+    with m.rig("Irons", (0, 0.066, 0.025)):
+        for z in (0.025, 0.505):
+            m.box((0, 0.069, z), (0.04, 0.009, 0.041), black, bevel=0.002)
+            m.box((0, 0.075, z), (0.032, 0.007, 0.026), steel, bevel=0.0015)
+            for s in (-1, 1):
+                rivet(m, s * 0.02, 0.069, z, 0.007, edge)
+
+        # Lathe a chamfered ghost ring with a dark inner wall and a narrow satin rim.
+        profile = [(0.016, 0.019), (0.017, 0.018), (0.020, 0.018), (0.021, 0.019),
+                   (0.021, 0.026), (0.020, 0.027), (0.017, 0.027), (0.016, 0.026)]
+        bm = bmesh.new()
+        rows = []
+        for i in range(64):
+            a = i * math.tau / 64
+            rows.append([bm.verts.new(to_b((r * math.cos(a), line + r * math.sin(a), z))) for r, z in profile])
+        for prev, row in zip(rows[-1:] + rows[:-1], rows):
+            for j in range(len(row)):
+                face = bm.faces.new([prev[j-1], prev[j], row[j], row[j-1]])
+                face.material_index = 1 if j in (1, 3) else 0
+        bmesh.ops.recalc_face_normals(bm, faces=bm.faces[:])
+        mesh = bpy.data.meshes.new("Aperture")
+        bm.to_mesh(mesh)
+        bm.free()
+        obj = bpy.data.objects.new("Aperture", mesh)
+        bpy.context.scene.collection.objects.link(obj)
+        mesh.materials.append(material(black))
+        mesh.materials.append(material(steel))
+        m._add(obj)
+        m.box((0, 0.082, 0.023), (0.023, 0.017, 0.012), black, bevel=0.002)
+        for s in (-1, 1):
+            # Paired pale indices flank the sight picture without intruding into the window.
+            tube(m, 0.0176, 0.0183, 0.0022, "G_42635A", y=line, x=s * 0.0185, segments=16)
+            m.box((s * 0.016, 0.083, 0.024), (0.009, 0.013, 0.016), steel, bevel=0.002)
+            tube(m, 0.015, 0.018, 0.007, black, y=0.083, x=s * 0.016, segments=16)
+            tube(m, 0.0148, 0.0155, 0.0035, edge, y=0.083, x=s * 0.016, segments=6)
+            # Open, flared front ears frame the post, leaving the upper half clear.
+            m.box((s * 0.016, 0.092, 0.505), (0.0045, 0.037, 0.011), black,
+                  rot=(0, 0, -s * 13), bevel=0.001)
+        m.box((0, 0.081, 0.505), (0.014, 0.009, 0.014), black, bevel=0.0015)
+        m.box((0, 0.0945, 0.505), (0.006, 0.025, 0.009), black, bevel=0.00035)
+        m.box((0, line - 0.0035, 0.5004), (0.004, 0.0065, 0.0005), "G_E13C02", bevel=0)
+
+
 def weapon_halberd_ar():
-    """Assault rifle: stamped receiver, wood furniture, curved magazine, gas tube, bare barrel."""
+    """Halberd: hard-surface carbine, graphite metalwork, earth polymer and amber markings."""
     m = Model("weapon_halberd_ar", triangulate=True)
-    # Receiver with a rounded dust cover (sights, optics and muzzle devices are attachments).
-    m.sym([(0.0, -0.045), (0.30, -0.045), (0.31, -0.03), (0.31, 0.022), (0.29, 0.035), (0.02, 0.035), (0.0, 0.026)], 0.024, STEEL_D)
-    m.sym([(0.01, 0.034), (0.27, 0.034), (0.275, 0.046), (0.25, 0.052), (0.03, 0.052), (0.01, 0.044)], 0.021, STEEL_M)  # dust cover
-    for z in (0.05, 0.09, 0.13, 0.17, 0.21):
-        m.box((0, 0.053, z), (0.034, 0.003, 0.006), STEEL_D, bevel=0.0)  # cover ribs
+    black, steel, edge = "C_161C22", "C_39444B", "C_77858A"
+    earth, inset, amber = "C_88765B", "C_514A3F", "C_F5A139"
+    # Upper and lower receiver, flared well, and rear charging latch.
+    m.box((0, 0.022, 0.118), (0.052, 0.066, 0.244), steel, bevel=0.009)
+    m.sym([(0, 0.005), (0.23, 0.005), (0.21, -0.035), (0.2, -0.069),
+           (0.119, -0.069), (0.112, -0.034), (0.021, -0.034), (0, -0.017)], 0.024, earth)
+    m.box((0, -0.066, 0.16), (0.053, 0.009, 0.092), inset, bevel=0.002)
+    m.box((0, 0.036, -0.005), (0.075, 0.012, 0.018), black, bevel=0.003)
+    m.box((0, 0.036, -0.014), (0.035, 0.008, 0.002), steel, bevel=0.0008)
+    for x in (-0.005, 0, 0.005):
+        m.box((x, 0.036, -0.0151), (0.002, 0.005, 0.0005), amber, rot=(0, 0, 24), bevel=0)
     for s in (-1, 1):
-        m.box((s * 0.0245, -0.012, 0.15), (0.002, 0.03, 0.2), STEEL_M, bevel=0.0)  # side panel stamping
-        rivet(m, s * 0.025, -0.032, 0.04)
-        rivet(m, s * 0.025, -0.032, 0.27)
-        rivet(m, s * 0.025, 0.012, 0.035)
-        rivet(m, s * 0.025, 0.012, 0.28)
-    m.box((0.026, 0.012, 0.17), (0.003, 0.022, 0.1), POLY, bevel=0.0)  # ejection port
-    m.box((0.027, 0.018, 0.23), (0.006, 0.01, 0.03), STEEL_L, bevel=0.002)  # charging handle
-    m.box((0.026, 0.002, 0.11), (0.003, 0.008, 0.11), STEEL_L, rot=(-6, 0, 0), bevel=0.0)  # selector lever
-    # Trigger group.
-    m.sym([(0.07, -0.045), (0.07, -0.072), (0.085, -0.082), (0.14, -0.082), (0.15, -0.07), (0.15, -0.045),
-           (0.142, -0.045), (0.142, -0.068), (0.136, -0.074), (0.088, -0.074), (0.078, -0.066), (0.078, -0.045)], 0.004, STEEL_M, chamfer=0.0)
-    m.sym([(0.1, -0.045), (0.112, -0.045), (0.108, -0.06), (0.098, -0.068), (0.094, -0.062)], 0.003, STEEL_L, chamfer=0.0)
-    # Wood pistol grip, swept back.
-    m.sym([(0.075, -0.035), (0.03, -0.035), (0.0, -0.14), (0.004, -0.158), (0.035, -0.162), (0.05, -0.15), (0.078, -0.06)], 0.017, WOOD_W, chamfer=0.006)
-    m.sym([(0.004, -0.152), (0.036, -0.157), (0.035, -0.163), (0.003, -0.158)], 0.0175, WOOD_W2, chamfer=0.0)
-    m.group("Stock", (0, 0, 0))  # hidden when a stock attachment replaces it
-    # Wood stock: drops from the receiver to a tall butt with a steel plate.
-    m.sym([(0.0, 0.03), (-0.05, 0.026), (-0.29, 0.006), (-0.30, -0.004), (-0.30, -0.112), (-0.285, -0.122),
-           (-0.12, -0.076), (-0.03, -0.052), (0.0, -0.042)], 0.022, WOOD_W, chamfer=0.008)
-    m.sym([(-0.30, 0.006), (-0.312, 0.004), (-0.312, -0.118), (-0.30, -0.122)], 0.024, STEEL_M, chamfer=0.002)  # butt plate
-    m.group(None)
-    m.sym([(0.0, 0.034), (0.012, 0.034), (0.012, -0.046), (0.0, -0.046)], 0.026, STEEL_M, chamfer=0.002)  # receiver end cap
-    # Curved magazine with a floor plate.
-    m.group("Mag", (0, -0.045, 0.164))  # hidden when a mag attachment replaces it
-    curved_mag(m, (0.13, -0.045), 0.195, 0.2, 0.1, 0.022, 0.016, STEEL_M)
-    m.sym([(0.226, -0.236), (0.322, -0.226), (0.326, -0.24), (0.228, -0.252)], 0.018, STEEL_D, chamfer=0.002)
-    m.group(None)
-    m.sym([(0.123, -0.04), (0.205, -0.04), (0.205, -0.055), (0.123, -0.055)], 0.0255, STEEL_D, chamfer=0.0)  # mag well
-    # Lower handguard (wood, finger grooves) with steel retainers.
-    m.sym([(0.315, -0.012), (0.33, -0.032), (0.46, -0.032), (0.478, -0.018), (0.478, 0.034), (0.315, 0.034)], 0.026, WOOD_W, chamfer=0.008)
-    for z in (0.36, 0.4, 0.44):
-        m.box((0, -0.03, z), (0.053, 0.004, 0.012), WOOD_W2, bevel=0.0)
-    m.sym([(0.305, -0.034), (0.318, -0.034), (0.318, 0.036), (0.305, 0.036)], 0.028, STEEL_M, chamfer=0.002)
-    m.sym([(0.476, -0.022), (0.49, -0.022), (0.49, 0.036), (0.476, 0.036)], 0.027, STEEL_M, chamfer=0.002)
-    # Upper handguard over the gas tube.
-    m.sym([(0.33, 0.036), (0.44, 0.036), (0.445, 0.05), (0.43, 0.064), (0.345, 0.064), (0.33, 0.05)], 0.019, WOOD_W, chamfer=0.006)
-    tube(m, 0.44, 0.53, 0.017, STEEL_M, y=0.05)  # gas tube
-    m.sym([(0.505, 0.008), (0.535, 0.008), (0.535, 0.062), (0.505, 0.062)], 0.012, STEEL_D, chamfer=0.002)  # gas block
-    # Bare barrel and cleaning rod.
-    tube(m, 0.49, 0.65, 0.019, STEEL_D)
-    tube(m, 0.49, 0.6, 0.006, STEEL_L, y=-0.004)
-    m.box((0, 0.02, 0.651), (0.012, 0.012, 0.002), POLY, bevel=0.0)  # bore
+        m.box((s * 0.03, 0.036, -0.01), (0.018, 0.014, 0.018), steel, bevel=0.003)
+        for i in range(4):
+            m.box((s * (0.024 + 0.004 * i), 0.036, -0.019), (0.002, 0.009, 0.0015), black, bevel=0.0005)
+        for z in (0.028, 0.095, 0.193):
+            rivet(m, s * 0.024, -0.013, z, 0.009, black)
+        m.box((s * 0.026, 0.024, 0.145), (0.003, 0.024, 0.105), black, bevel=0.001)
+        m.box((s * 0.028, 0.022, 0.147), (0.002, 0.013, 0.092), edge, bevel=0.0008)
+        for i in range(3):
+            m.box((s * 0.026, 0.021, 0.033 + i * 0.009), (0.002, 0.021, 0.004), amber,
+                  rot=(24, 0, 0), bevel=0)
+        m.box((s * 0.026, -0.019, 0.046), (0.007, 0.008, 0.036), steel, rot=(18, 0, 0), bevel=0.002)
+    # Continuous top rail; mount plane y = 0.066.
+    m.box((0, 0.055, 0.267), (0.024, 0.012, 0.53), black, bevel=0.002)
+    for i in range(44):
+        m.box((0, 0.063, 0.009 + 0.012 * i), (0.031, 0.006, 0.008), steel, bevel=0.001)
+    halberd_irons(m, black, steel, edge)
+
+    # Ventilated handguard over a continuous barrel.
+    tube(m, 0.225, 0.6498, 0.024, black, segments=24)
+    for z in (0.245, 0.525):
+        m.box((0, 0.024, z), (0.058, 0.059, 0.023), steel, bevel=0.007)
+    for y in (0.002, 0.044):
+        m.box((0, y, 0.385), (0.051, 0.014, 0.278), earth, bevel=0.004)
+    for s in (-1, 1):
+        m.box((s * 0.023, 0.018, 0.385), (0.009, 0.025, 0.27), earth, bevel=0.002)
+        for i in range(7):
+            z = 0.271 + 0.038 * i
+            m.box((s * 0.024, 0.034, z + 0.015), (0.007, 0.019, 0.009), earth,
+                  rot=(18, 0, 0), bevel=0.001)
+            m.box((s * 0.0275, 0.016, z), (0.003, 0.009, 0.025), inset, bevel=0.0014)
+        for z in (0.245, 0.525):
+            rivet(m, s * 0.029, 0.023, z, 0.011, black)
+    for z in (0.536, 0.59, 0.612, 0.636):
+        tube(m, z, z + 0.011, 0.031, steel, segments=20)
+    tube(m, 0.649, 0.65, 0.014, "C_080B0D", segments=20)
+
+    # Trigger, guard, textured grip and removable curved magazine.
+    m.sym([(0.06, -0.029), (0.065, -0.065), (0.076, -0.071), (0.126, -0.071),
+           (0.126, -0.064), (0.076, -0.064), (0.068, -0.029)], 0.006, black, chamfer=0.001)
+    m.sym([(0.082, -0.031), (0.092, -0.031), (0.087, -0.048), (0.095, -0.058),
+           (0.083, -0.054), (0.08, -0.045)], 0.003, steel, chamfer=0.001)
+    m.sym([(0.02, -0.023), (0.073, -0.023), (0.046, -0.148), (0.0, -0.142)], 0.018, black, chamfer=0.005)
+    for i in range(8):
+        m.box((0, -0.06 - i * 0.01, 0.047 - i * 0.002), (0.038, 0.005, 0.044), steel, rot=(10, 0, 0), bevel=0.002)
+    with m.rig("Mag", (0, -0.07, 0.16)):
+        curved_mag(m, (0.124, -0.064), 0.196, 0.159, 0.039, 0.008, 0.018, steel)
+        for z in (0.136, 0.156, 0.176):
+            curved_mag(m, (z, -0.084), z + 0.008, 0.12, 0.031, 0, 0.019, black)
+        m.box((0, -0.219, 0.203), (0.043, 0.014, 0.09), black, rot=(6, 0, 0), bevel=0.003)
+
+    # Low comb keeps the stock out of the sight window even at close eye relief.
+    with m.rig("Stock", (0, 0, 0)):
+        tube(m, -0.259, 0.003, 0.037, black, y=0.012, segments=20)
+        for z in (-0.078, -0.025):
+            tube(m, z, z + 0.014, 0.043, steel, y=0.012, segments=20)
+        m.sym([(-0.286, 0.027), (-0.103, 0.027), (-0.084, 0.009), (-0.097, -0.019),
+               (-0.236, -0.022), (-0.26, -0.092), (-0.286, -0.095)], 0.022, earth, chamfer=0.005)
+        m.sym([(-0.27, -0.084), (-0.126, -0.015), (-0.102, -0.015), (-0.264, -0.097)], 0.012, inset)
+        m.box((0, 0.025, -0.199), (0.047, 0.016, 0.154), black, bevel=0.006)
+        for s in (-1, 1):
+            m.box((s * 0.015, 0.0328, -0.201), (0.002, 0.001, 0.125), steel, bevel=0.0004)
+        m.box((0, -0.034, -0.292), (0.049, 0.132, 0.021), black, bevel=0.006)
+        for s in (-1, 1):
+            rivet(m, s * 0.022, -0.003, -0.259, 0.015, steel)
+            m.box((s * 0.022, -0.003, -0.163), (0.003, 0.01, 0.077), inset, bevel=0.001)
     return m
 
 
 def weapon_breacher_12():
-    """Pump shotgun: steel receiver with shell port, wood pump and stock, vent rib, side saddle."""
-    m = Model("weapon_breacher_12", triangulate=True)
-    m.sym([(0.0, -0.045), (0.26, -0.045), (0.27, -0.03), (0.27, 0.035), (0.25, 0.046), (0.02, 0.046), (0.0, 0.034)], 0.026, STEEL_D)
-    m.box((0.027, 0.018, 0.15), (0.003, 0.03, 0.1), POLY, bevel=0.0)  # ejection port
-    m.box((0, -0.046, 0.16), (0.03, 0.003, 0.12), POLY, bevel=0.0)  # loading port
-    for s in (-1, 1):
-        rivet(m, s * 0.027, -0.03, 0.05)
-        rivet(m, s * 0.027, -0.03, 0.22)
-    # Barrel with a vent rib; magazine tube with cap.
-    tube(m, 0.26, 0.8, 0.03, STEEL_D, y=0.02)
-    m.box((0, 0.039, 0.53), (0.012, 0.004, 0.53), STEEL_M, bevel=0.0)
-    for z in [0.3 + i * 0.06 for i in range(8)]:
-        m.box((0, 0.035, z), (0.006, 0.008, 0.006), STEEL_M, bevel=0.0)
-    tube(m, 0.26, 0.69, 0.027, STEEL_M, y=-0.018)
-    tube(m, 0.69, 0.71, 0.03, STEEL_L, y=-0.018)
-    m.sym([(0.66, -0.035), (0.68, -0.035), (0.68, 0.035), (0.66, 0.035)], 0.018, STEEL_M, chamfer=0.002)  # barrel clamp
-    # Ribbed wood pump.
-    m.sym([(0.4, -0.03), (0.41, -0.043), (0.6, -0.043), (0.61, -0.03), (0.61, 0.008), (0.6, 0.012), (0.41, 0.012), (0.4, 0.008)], 0.025, WOOD_W, chamfer=0.007)
-    for z in [0.43 + i * 0.03 for i in range(6)]:
-        m.box((0, -0.018, z), (0.052, 0.05, 0.008), WOOD_W2, bevel=0.0)
-    # Trigger guard and trigger.
-    m.sym([(0.07, -0.045), (0.07, -0.074), (0.085, -0.084), (0.14, -0.084), (0.15, -0.072), (0.15, -0.045),
-           (0.142, -0.045), (0.142, -0.07), (0.136, -0.076), (0.088, -0.076), (0.078, -0.068), (0.078, -0.045)], 0.005, STEEL_M, chamfer=0.0)
-    m.sym([(0.1, -0.045), (0.112, -0.045), (0.108, -0.062), (0.098, -0.07), (0.094, -0.064)], 0.003, STEEL_L, chamfer=0.0)
-    m.group("Stock", (0, 0, 0))  # hidden when a stock attachment replaces it
-    # Classic stock with a wrist, comb and rubber pad.
-    m.sym([(0.0, 0.036), (-0.06, 0.03), (-0.33, 0.018), (-0.34, 0.004), (-0.34, -0.112), (-0.325, -0.124),
-           (-0.12, -0.082), (-0.055, -0.088), (-0.03, -0.075), (0.0, -0.044)], 0.024, WOOD_W, chamfer=0.008)
-    m.sym([(-0.34, 0.006), (-0.358, 0.006), (-0.358, -0.118), (-0.34, -0.124)], 0.026, POLY, chamfer=0.003)
-    m.group(None)
-    # Side saddle with red shells.
-    m.sym([(0.04, -0.03), (0.2, -0.03), (0.2, 0.028), (0.04, 0.028)], 0.004, STEEL_M, chamfer=0.0, x=-0.03)
-    for i in range(5):
-        z = 0.06 + i * 0.03
-        m.cyl((-0.042, 0.0, z), (0.02, 0.05, 0.02), SHELL_RED, segments=8)
-        m.cyl((-0.042, -0.028, z), (0.021, 0.008, 0.021), BRASS, segments=8)
-    return m
+    from arsenal import weapon
+    return weapon('breacher_12')
 
 
 def weapon_ranger_9():
-    """Sidearm: serrated slide with ejection port, polymer frame with rail, textured grip."""
-    m = Model("weapon_ranger_9", triangulate=True)
-    m.sym([(-0.02, 0.004), (0.24, 0.004), (0.24, 0.034), (0.232, 0.044), (-0.012, 0.044), (-0.02, 0.036)], 0.0145, STEEL_D, chamfer=0.003)
-    for z in [-0.012 + i * 0.008 for i in range(5)]:
-        for s in (-1, 1):
-            m.box((s * 0.0145, 0.026, z), (0.003, 0.026, 0.003), POLY, bevel=0.0)
-    for z in [0.19 + i * 0.008 for i in range(4)]:
-        for s in (-1, 1):
-            m.box((s * 0.0145, 0.026, z), (0.003, 0.022, 0.003), POLY, bevel=0.0)
-    m.box((0.004, 0.044, 0.07), (0.022, 0.003, 0.05), POLY, bevel=0.0)  # ejection port
-    m.box((0.004, 0.0445, 0.07), (0.018, 0.002, 0.044), BRASS, bevel=0.0)
-    m.sym([(0.0, -0.022), (0.2, -0.022), (0.205, -0.012), (0.205, 0.004), (0.0, 0.004)], 0.0135, POLY_L, chamfer=0.002)  # frame
-    for z in (0.15, 0.165, 0.18):
-        m.box((0, -0.023, z), (0.028, 0.003, 0.006), POLY, bevel=0.0)  # rail slots
-    m.sym([(0.06, -0.022), (0.06, -0.042), (0.075, -0.05), (0.115, -0.05), (0.12, -0.035), (0.12, -0.022),
-           (0.112, -0.022), (0.112, -0.032), (0.108, -0.043), (0.08, -0.043), (0.068, -0.036), (0.068, -0.022)], 0.006, POLY_L, chamfer=0.0)
-    m.sym([(0.085, -0.022), (0.094, -0.022), (0.09, -0.036), (0.082, -0.04)], 0.0025, STEEL_L, chamfer=0.0)
-    m.sym([(0.062, -0.012), (0.016, -0.012), (-0.008, -0.002), (-0.028, -0.012), (-0.02, -0.03), (-0.012, -0.112),
-           (0.03, -0.12), (0.044, -0.11), (0.05, -0.05)], 0.0145, POLY_L, chamfer=0.003)  # grip with beavertail
-    m.sym([(-0.004, -0.04), (0.034, -0.04), (0.03, -0.1), (-0.008, -0.1)], 0.0152, POLY, chamfer=0.0)  # texture panel
-    m.group("Mag", (0, -0.12, 0.009))  # hidden when a mag attachment replaces it
-    m.sym([(-0.014, -0.112), (0.032, -0.12), (0.034, -0.128), (-0.014, -0.122)], 0.015, STEEL_M, chamfer=0.0)  # base plate
-    m.group(None)
-    m.sym([(-0.024, 0.02), (-0.016, 0.02), (-0.018, 0.034), (-0.03, 0.036)], 0.005, STEEL_L, chamfer=0.0)  # hammer
-    tube(m, 0.237, 0.2415, 0.011, POLY)  # bore
-    return m
+    from arsenal import weapon
+    return weapon('ranger_9')
 
 
 def weapon_saber_7():
-    """Machete: curved belly blade with a bright edge and dark spine, finger-grooved handle, riveted scales."""
-    m = Model("weapon_saber_7", triangulate=True)
-    # Handle with finger grooves (outline) and rivets.
-    m.sym([(0.0, 0.018), (0.215, 0.018), (0.215, -0.02), (0.19, -0.024), (0.165, -0.016), (0.14, -0.026),
-           (0.115, -0.017), (0.09, -0.027), (0.065, -0.018), (0.03, -0.024), (0.0, -0.02)], 0.014, POLY_L, chamfer=0.003)
-    for z in (0.04, 0.12, 0.19):
-        rivet(m, 0.0145, -0.002, z, d=0.009, mat=BRASS)
-        rivet(m, -0.0145, -0.002, z, d=0.009, mat=BRASS)
-    m.sym([(-0.012, 0.016), (0.002, 0.02), (0.002, -0.022), (-0.012, -0.018)], 0.012, STEEL_M, chamfer=0.002)  # pommel
-    m.sym([(0.215, 0.03), (0.232, 0.03), (0.232, -0.05), (0.215, -0.05)], 0.018, STEEL_M, chamfer=0.003)  # guard
-    # Blade.
-    blade = [(0.232, 0.026), (0.6, 0.032), (0.74, 0.024), (0.8, 0.004), (0.77, -0.03), (0.66, -0.055),
-             (0.48, -0.058), (0.33, -0.045), (0.232, -0.036)]
-    m.sym(blade, 0.0035, STEEL_B, chamfer=0.0015)
-    edge = [(0.25, -0.03), (0.33, -0.039), (0.48, -0.052), (0.66, -0.049), (0.765, -0.026), (0.795, 0.002),
-            (0.8, 0.004), (0.77, -0.03), (0.66, -0.055), (0.48, -0.058), (0.33, -0.045), (0.25, -0.036)]
-    m.sym(edge, 0.0038, EDGE, chamfer=0.0)
-    m.sym([(0.232, 0.026), (0.6, 0.032), (0.6, 0.024), (0.232, 0.018)], 0.0039, STEEL_D, chamfer=0.0)  # spine
-    m.sym([(0.26, 0.005), (0.34, 0.006), (0.34, -0.012), (0.26, -0.014)], 0.0039, STEEL_M, chamfer=0.0)  # maker's mark
-    return m
+    from melee import weapon
+    return weapon('saber_7')
 
 
 def weapon_wasp_smg():
-    """Compact SMG: angular polymer body, ribbed stick mag, folding wire stock, bare barrel."""
-    m = Model("weapon_wasp_smg", triangulate=True)
-    m.sym([(0.0, -0.04), (0.2, -0.04), (0.24, -0.028), (0.3, -0.028), (0.3, 0.03), (0.28, 0.04), (0.015, 0.04), (0.0, 0.03)], 0.023, POLY_L)
-    m.sym([(0.02, 0.04), (0.27, 0.04), (0.27, 0.048), (0.02, 0.048)], 0.012, STEEL_M, chamfer=0.0)  # rail
-    for z in [0.03 + i * 0.02 for i in range(12)]:
-        m.box((0, 0.05, z), (0.026, 0.004, 0.008), STEEL_D, bevel=0.0)
-    for s in (-1, 1):
-        m.sym([(0.21, -0.02), (0.29, -0.02), (0.29, 0.02), (0.21, 0.02)], 0.002, POLY, chamfer=0.0, x=s * 0.023)  # side vents
-        rivet(m, s * 0.023, -0.025, 0.03)
-        rivet(m, s * 0.023, 0.02, 0.18)
-    m.box((0.024, 0.012, 0.14), (0.003, 0.022, 0.07), POLY, bevel=0.0)  # ejection port
-    m.box((-0.026, 0.024, 0.2), (0.008, 0.01, 0.025), STEEL_L, bevel=0.002)  # charging handle
-    # Grip, guard, trigger.
-    m.sym([(0.075, -0.03), (0.03, -0.03), (0.004, -0.13), (0.01, -0.146), (0.04, -0.148), (0.052, -0.138), (0.078, -0.055)], 0.016, POLY, chamfer=0.003)
-    m.sym([(0.068, -0.04), (0.068, -0.066), (0.08, -0.074), (0.125, -0.074), (0.132, -0.064), (0.132, -0.04),
-           (0.125, -0.04), (0.125, -0.06), (0.12, -0.066), (0.084, -0.066), (0.076, -0.06), (0.076, -0.04)], 0.004, POLY_L, chamfer=0.0)
-    m.sym([(0.094, -0.04), (0.104, -0.04), (0.1, -0.056), (0.092, -0.062)], 0.003, STEEL_L, chamfer=0.0)
-    m.group("Mag", (0, -0.04, 0.1625))  # hidden when a mag attachment replaces it
-    # Long stick magazine ahead of the trigger guard.
-    m.sym([(0.14, -0.04), (0.18, -0.04), (0.185, -0.22), (0.142, -0.22)], 0.014, STEEL_M, chamfer=0.003)
-    for y in [-0.07 - i * 0.03 for i in range(5)]:
-        m.box((0, y, 0.163), (0.03, 0.006, 0.046), STEEL_D, bevel=0.0)
-    m.sym([(0.138, -0.218), (0.188, -0.218), (0.19, -0.23), (0.136, -0.23)], 0.016, POLY, chamfer=0.002)
-    m.group(None)
-    m.sym([(0.13, -0.036), (0.195, -0.036), (0.195, -0.05), (0.13, -0.05)], 0.0235, POLY, chamfer=0.0)  # mag well
-    # Barrel.
-    tube(m, 0.29, 0.42, 0.022, STEEL_D, segments=10)
-    tube(m, 0.418, 0.4205, 0.012, POLY)
-    m.group("Stock", (0, 0, 0))  # hidden when a stock attachment replaces it
-    # Folding wire stock.
-    for s in (-1, 1):
-        m.sym([(0.0, 0.016), (-0.2, 0.004), (-0.2, -0.004), (0.0, 0.008)], 0.004, STEEL_M, chamfer=0.0, x=s * 0.016)
-        m.sym([(0.0, -0.022), (-0.2, -0.05), (-0.2, -0.058), (0.0, -0.03)], 0.004, STEEL_M, chamfer=0.0, x=s * 0.016)
-    m.sym([(-0.2, 0.01), (-0.212, 0.01), (-0.212, -0.075), (-0.2, -0.075)], 0.024, POLY, chamfer=0.003)
-    m.group(None)
-    return m
+    from arsenal import weapon
+    return weapon('wasp_smg')
 
 
 def weapon_anvil_lmg():
-    """Light machine gun: big steel receiver, hinged feed cover, ammo box with belt, perforated shroud, bare barrel."""
-    m = Model("weapon_anvil_lmg", triangulate=True)
-    m.sym([(0.0, -0.06), (0.48, -0.06), (0.5, -0.04), (0.5, 0.045), (0.47, 0.058), (0.02, 0.058), (0.0, 0.045)], 0.044, STEEL_D, chamfer=0.004)
-    m.sym([(0.08, 0.058), (0.36, 0.058), (0.37, 0.07), (0.35, 0.084), (0.1, 0.084), (0.08, 0.072)], 0.04, STEEL_M, chamfer=0.003)  # feed cover
-    for z in (0.12, 0.18, 0.24, 0.3):
-        m.box((0, 0.085, z), (0.07, 0.004, 0.012), STEEL_D, bevel=0.0)
-    m.cyl((0, 0.07, 0.07), (0.016, 0.08, 0.016), STEEL_L, rot=(0, 0, 90), segments=6)  # hinge
-    for s in (-1, 1):
-        m.box((s * 0.045, -0.01, 0.25), (0.003, 0.07, 0.36), STEEL_M, bevel=0.0)
-        for z in (0.04, 0.46):
-            for y in (-0.04, 0.035):
-                rivet(m, s * 0.045, y, z, d=0.01)
-    m.box((0.046, 0.0, 0.2), (0.003, 0.03, 0.12), POLY, bevel=0.0)  # ejection port
-    m.box((0.05, 0.02, 0.4), (0.012, 0.014, 0.04), STEEL_L, bevel=0.003)  # charging handle
-    m.group("Mag", (0, -0.06, 0.28))  # hidden when a mag attachment replaces it
-    # Ammo box on the left with a brass belt feeding in.
-    m.sym([(0.2, -0.06), (0.36, -0.06), (0.37, -0.075), (0.37, -0.2), (0.36, -0.21), (0.2, -0.21), (0.19, -0.2), (0.19, -0.075)], 0.05, "C_4A5236", chamfer=0.004, x=-0.03)
-    m.box((-0.03, -0.14, 0.371), (0.06, 0.04, 0.004), "C_D9C27A", bevel=0.0)  # label
-    m.box((-0.03, -0.205, 0.28), (0.08, 0.01, 0.12), "C_3A4129", bevel=0.0)
-    for i in range(6):
-        m.cyl((-0.072 + i * 0.008, 0.02, 0.27), (0.009, 0.05, 0.009), BRASS, rot=(90, 0, 0), segments=6)
-    m.group(None)
-    # Perforated barrel shroud and bare barrel.
-    m.sym([(0.5, -0.03), (0.74, -0.03), (0.75, -0.015), (0.75, 0.055), (0.74, 0.07), (0.5, 0.07)], 0.034, STEEL_M, chamfer=0.004)
-    for z in [0.53 + i * 0.04 for i in range(5)]:
-        for y in (0.0, 0.04):
-            for s in (-1, 1):
-                m.cyl((s * 0.0345, y, z), (0.016, 0.003, 0.016), POLY, rot=(0, 0, 90), segments=6)
-    tube(m, 0.74, 0.9, 0.034, STEEL_D)
-    tube(m, 0.898, 0.9005, 0.014, POLY)  # bore
-    # Grip, guard and skeleton stock.
-    m.sym([(0.085, -0.05), (0.04, -0.05), (0.012, -0.155), (0.018, -0.17), (0.05, -0.172), (0.062, -0.162), (0.088, -0.075)], 0.018, POLY, chamfer=0.003)
-    m.sym([(0.08, -0.06), (0.08, -0.085), (0.092, -0.094), (0.14, -0.094), (0.148, -0.082), (0.148, -0.06),
-           (0.14, -0.06), (0.14, -0.08), (0.135, -0.086), (0.096, -0.086), (0.088, -0.08), (0.088, -0.06)], 0.005, STEEL_M, chamfer=0.0)
-    m.group("Stock", (0, 0, 0))  # hidden when a stock attachment replaces it
-    m.sym([(0.0, 0.04), (-0.27, 0.02), (-0.27, -0.0), (0.0, 0.012)], 0.026, POLY, chamfer=0.003)  # top strut
-    m.sym([(0.0, -0.04), (-0.27, -0.09), (-0.27, -0.112), (0.0, -0.06)], 0.026, POLY, chamfer=0.003)  # bottom strut
-    m.sym([(-0.27, 0.03), (-0.29, 0.03), (-0.29, -0.13), (-0.27, -0.13)], 0.03, RUBBER, chamfer=0.003)  # butt
-    m.sym([(-0.06, 0.03), (-0.04, 0.03), (-0.04, -0.06), (-0.06, -0.065)], 0.024, POLY, chamfer=0.0)
-    m.group(None)
-    return m
+    from heavy import weapon
+    return weapon('anvil_lmg')
 
 
 def weapon_tether_cleaver():
-    """Heavy cleaver on a corded haft, with a lanyard hole, bright edge and a trailing tether chain."""
-    m = Model("weapon_tether_cleaver", triangulate=True)
-    m.sym([(0.0, 0.02), (0.3, 0.02), (0.3, -0.02), (0.0, -0.02)], 0.017, WOOD_W, chamfer=0.006)
-    for z in (0.03, 0.07, 0.11, 0.15, 0.19):
-        m.sym([(z, 0.023), (z + 0.022, 0.023), (z + 0.022, -0.023), (z, -0.023)], 0.0195, TAN, chamfer=0.002)
-    m.sym([(-0.015, 0.024), (0.0, 0.024), (0.0, -0.024), (-0.015, -0.024)], 0.02, STEEL_M, chamfer=0.003)
-    m.sym([(0.28, 0.03), (0.32, 0.03), (0.32, -0.03), (0.28, -0.03)], 0.022, STEEL_M, chamfer=0.003)  # collar
-    blade = [(0.3, 0.13), (0.78, 0.15), (0.8, 0.13), (0.8, -0.04), (0.77, -0.07), (0.33, -0.06), (0.3, -0.03)]
-    m.sym(blade, 0.006, STEEL_B, chamfer=0.002)
-    m.sym([(0.33, -0.045), (0.77, -0.055), (0.8, -0.03), (0.8, -0.04), (0.77, -0.07), (0.33, -0.06)], 0.0065, EDGE, chamfer=0.0)
-    m.sym([(0.3, 0.13), (0.78, 0.15), (0.8, 0.13), (0.78, 0.135), (0.3, 0.115)], 0.0068, STEEL_D, chamfer=0.0)  # spine
-    m.cyl((0, 0.09, 0.72), (0.04, 0.0142, 0.04), POLY, rot=(0, 0, 90), segments=10)  # lanyard hole
-    m.cyl((0, 0.09, 0.72), (0.048, 0.0135, 0.048), STEEL_M, rot=(0, 0, 90), segments=10)
-    for z in (0.4, 0.52, 0.64):
-        rivet(m, 0.0065, 0.1, z, d=0.012)
-        rivet(m, -0.0065, 0.1, z, d=0.012)
-    m.cyl((0, 0.06, 0.335), (0.03, 0.012, 0.03), STEEL_L, rot=(0, 0, 90), segments=8)  # tether ring
-    for i in range(5):  # chain links trailing back along the haft
-        m.box((0.0, 0.045 - i * 0.02, 0.3 - i * 0.04), (0.006 if i % 2 else 0.016, 0.012, 0.032), STEEL_L,
-              rot=(35, 0, 0), bevel=0.0)
-    return m
+    from melee import weapon
+    return weapon('tether_cleaver')
 
 
 def weapon_mule_launcher():
-    """Revolving grenade launcher: fluted drum, ribbed barrel, polymer stock (no sights or foregrip)."""
-    m = Model("weapon_mule_launcher", triangulate=True)
-    tube(m, 0.21, 0.65, 0.07, "C_4A5236", segments=12)
-    for z in (0.3, 0.38, 0.46, 0.54):
-        tube(m, z, z + 0.012, 0.076, STEEL_M, segments=12)
-    tube(m, 0.62, 0.65, 0.08, STEEL_D, segments=12)
-    tube(m, 0.6495, 0.651, 0.05, POLY, segments=12)
-    # Frame around the drum, drum with chambers and flutes.
-    m.sym([(0.0, -0.075), (0.24, -0.075), (0.24, -0.05), (0.0, -0.05)], 0.03, STEEL_D, chamfer=0.003)  # bottom strap
-    m.sym([(-0.01, -0.075), (0.025, -0.075), (0.025, 0.105), (-0.01, 0.105)], 0.032, STEEL_D, chamfer=0.003)  # rear plate
-    m.sym([(0.215, -0.075), (0.25, -0.075), (0.25, 0.105), (0.215, 0.105)], 0.032, STEEL_D, chamfer=0.003)  # front plate
-    tube(m, 0.0, 0.25, 0.016, STEEL_L, y=0.015, segments=6)  # drum axle
-    tube(m, 0.025, 0.215, 0.17, "C_3B4128", y=0.015, segments=12)
-    for a in range(6):
-        ang = math.radians(a * 60 + 30)
-        tube(m, 0.022, 0.218, 0.036, POLY, y=0.015 + math.sin(ang) * 0.052, x=math.cos(ang) * 0.052, segments=6)
-        tube(m, 0.05, 0.19, 0.012, STEEL_M, y=0.015 + math.sin(ang + math.radians(30)) * 0.082,
-             x=math.cos(ang + math.radians(30)) * 0.082, segments=4)
-    m.sym([(0.0, 0.09), (0.24, 0.09), (0.24, 0.105), (0.0, 0.105)], 0.03, STEEL_M, chamfer=0.002)  # top strap
-    # Hazard marking on the barrel.
-    m.box((0.036, 0.02, 0.45), (0.004, 0.03, 0.12), HAZARD, bevel=0.0)
-    # Grip, guard, stock.
-    m.sym([(0.075, -0.06), (0.03, -0.06), (0.004, -0.15), (0.01, -0.165), (0.042, -0.168), (0.054, -0.156), (0.078, -0.065)], 0.018, POLY, chamfer=0.003)
-    m.sym([(0.07, -0.05), (0.07, -0.076), (0.082, -0.084), (0.13, -0.084), (0.138, -0.072), (0.138, -0.05),
-           (0.13, -0.05), (0.13, -0.07), (0.125, -0.076), (0.086, -0.076), (0.078, -0.07), (0.078, -0.05)], 0.005, STEEL_M, chamfer=0.0)
-    m.group("Stock", (0, 0, 0))  # hidden when a stock attachment replaces it
-    m.sym([(0.0, 0.05), (-0.06, 0.04), (-0.27, 0.02), (-0.28, 0.006), (-0.28, -0.1), (-0.265, -0.11),
-           (-0.12, -0.075), (-0.03, -0.06), (0.0, -0.05)], 0.026, POLY_L, chamfer=0.005)
-    m.sym([(-0.28, 0.01), (-0.296, 0.01), (-0.296, -0.104), (-0.28, -0.11)], 0.028, RUBBER, chamfer=0.003)
-    m.group(None)
-    return m
+    from heavy import weapon
+    return weapon('mule_launcher')
 
 
 def weapon_vesper_dmr():
-    """Marksman rifle: long tan polymer chassis, free-float handguard, top rail, box magazine, adjustable stock."""
-    m = Model("weapon_vesper_dmr", triangulate=True)
-    m.sym([(0.0, -0.042), (0.30, -0.042), (0.31, -0.03), (0.31, 0.03), (0.0, 0.03)], 0.023, TAN)  # lower receiver
-    m.sym([(0.0, 0.03), (0.33, 0.03), (0.33, 0.046), (0.0, 0.046)], 0.02, STEEL_D, chamfer=0.002)  # upper
-    for z in [0.02 + i * 0.022 for i in range(14)]:
-        m.box((0, 0.05, z), (0.024, 0.004, 0.008), STEEL_D, bevel=0.0)  # top rail
-    m.box((0.024, 0.02, 0.17), (0.003, 0.02, 0.07), POLY, bevel=0.0)  # ejection port
-    m.box((0.026, 0.024, 0.1), (0.006, 0.008, 0.03), STEEL_L, bevel=0.002)  # bolt handle
-    # Handguard with vent slots.
-    m.sym([(0.31, -0.028), (0.56, -0.028), (0.565, -0.02), (0.565, 0.042), (0.31, 0.042)], 0.022, POLY_L, chamfer=0.004)
-    for z in (0.35, 0.39, 0.43, 0.47, 0.51):
-        for s in (-1, 1):
-            m.box((s * 0.022, 0.008, z), (0.002, 0.03, 0.018), POLY, bevel=0.0)
-    tube(m, 0.56, 0.65, 0.017, STEEL_D)
-    m.box((0, 0.02, 0.651), (0.012, 0.012, 0.002), POLY, bevel=0.0)
-    # Grip, trigger guard, magazine.
-    m.sym([(0.08, -0.03), (0.035, -0.03), (0.01, -0.14), (0.016, -0.156), (0.046, -0.158), (0.058, -0.146), (0.083, -0.05)], 0.016, POLY, chamfer=0.004)
-    m.sym([(0.09, -0.042), (0.09, -0.066), (0.1, -0.074), (0.15, -0.074), (0.158, -0.064), (0.158, -0.042),
-           (0.15, -0.042), (0.15, -0.06), (0.145, -0.066), (0.104, -0.066), (0.098, -0.06), (0.098, -0.042)], 0.004, POLY, chamfer=0.0)
-    m.sym([(0.112, -0.042), (0.122, -0.042), (0.118, -0.058), (0.11, -0.064)], 0.003, STEEL_L, chamfer=0.0)
-    m.group("Mag", (0, -0.042, 0.205))  # hidden when a mag attachment replaces it
-    m.sym([(0.17, -0.042), (0.24, -0.042), (0.245, -0.14), (0.172, -0.14)], 0.016, STEEL_M, chamfer=0.003)
-    m.sym([(0.168, -0.138), (0.248, -0.138), (0.25, -0.15), (0.166, -0.15)], 0.018, POLY, chamfer=0.002)
-    m.group(None)
-    # Adjustable stock with cheek riser.
-    m.sym([(0.0, 0.026), (-0.08, 0.02), (-0.08, -0.012), (0.0, -0.03)], 0.012, STEEL_M, chamfer=0.002)  # buffer tube
-    m.group("Stock", (0, 0, 0))  # hidden when a stock attachment replaces it
-    m.sym([(-0.08, 0.05), (-0.27, 0.05), (-0.29, 0.03), (-0.29, -0.11), (-0.27, -0.12), (-0.2, -0.09), (-0.08, -0.03)], 0.02, TAN, chamfer=0.006)
-    m.sym([(-0.12, 0.05), (-0.25, 0.05), (-0.25, 0.066), (-0.12, 0.066)], 0.018, POLY, chamfer=0.003)  # cheek riser
-    m.sym([(-0.29, 0.034), (-0.302, 0.034), (-0.302, -0.114), (-0.29, -0.114)], 0.022, POLY, chamfer=0.002)  # butt pad
-    m.group(None)
-    return m
+    from heavy import weapon
+    return weapon('vesper_dmr')
 
 
 def weapon_bulldog_44():
-    """Heavy revolver: fluted six-shot cylinder, full-lug barrel, wood grip, big hammer."""
-    m = Model("weapon_bulldog_44", triangulate=True)
-    m.sym([(-0.02, -0.02), (0.07, -0.02), (0.07, 0.042), (0.0, 0.05), (-0.02, 0.04)], 0.016, STEEL_D, chamfer=0.003)  # frame
-    m.sym([(0.07, -0.008), (0.24, -0.008), (0.24, 0.042), (0.07, 0.042)], 0.0115, STEEL_D, chamfer=0.003)  # barrel lug
-    m.box((0, 0.045, 0.155), (0.008, 0.004, 0.17), STEEL_M, bevel=0.0)  # top rib
-    tube(m, 0.2, 0.2415, 0.014, POLY, y=0.022)  # bore
-    m.cyl((0, 0.016, 0.035), (0.05, 0.07, 0.05), STEEL_M, rot=(90, 0, 0), segments=6)  # cylinder (hex = fluted)
-    for a in range(6):
-        ang = a * math.pi / 3
-        m.cyl((0.017 * math.cos(ang), 0.016 + 0.017 * math.sin(ang), 0.071), (0.01, 0.002, 0.01), BRASS, rot=(90, 0, 0), segments=6)
-    m.sym([(0.0, -0.02), (0.06, -0.02), (0.062, -0.032), (0.05, -0.04), (0.012, -0.04), (0.0, -0.03)], 0.005, STEEL_M, chamfer=0.0)  # guard
-    m.sym([(0.024, -0.02), (0.034, -0.02), (0.03, -0.034), (0.022, -0.038)], 0.0025, STEEL_L, chamfer=0.0)  # trigger
-    m.sym([(-0.002, -0.012), (-0.022, -0.01), (-0.05, -0.1), (-0.044, -0.118), (-0.012, -0.124), (0.004, -0.11), (0.006, -0.04)], 0.0165, WOOD_W, chamfer=0.005)
-    m.sym([(-0.044, -0.112), (-0.012, -0.118), (-0.012, -0.124), (-0.044, -0.118)], 0.017, STEEL_M, chamfer=0.0)
-    m.sym([(-0.022, 0.03), (-0.012, 0.034), (-0.03, 0.06), (-0.044, 0.056), (-0.034, 0.036)], 0.006, STEEL_L, chamfer=0.0)  # hammer
-    return m
+    from trio import weapon
+    return weapon('bulldog_44')
 
 
 def weapon_hailstorm():
-    """Automatic shotgun: boxy receiver, 20-round drum, heat-shrouded barrel, polymer stock."""
-    m = Model("weapon_hailstorm", triangulate=True)
-    m.sym([(0.0, -0.05), (0.36, -0.05), (0.37, -0.035), (0.37, 0.05), (0.02, 0.05), (0.0, 0.04)], 0.03, POLY_L)
-    m.box((0.031, 0.015, 0.2), (0.003, 0.03, 0.1), POLY, bevel=0.0)  # ejection port
-    m.box((0.034, 0.028, 0.28), (0.008, 0.01, 0.03), STEEL_L, bevel=0.002)
-    for s in (-1, 1):
-        rivet(m, s * 0.03, -0.035, 0.03)
-        rivet(m, s * 0.03, -0.035, 0.34)
-        rivet(m, s * 0.03, 0.035, 0.34)
-    # Grip and guard.
-    m.sym([(0.09, -0.04), (0.045, -0.04), (0.02, -0.15), (0.026, -0.166), (0.056, -0.168), (0.068, -0.156), (0.094, -0.06)], 0.018, POLY, chamfer=0.004)
-    m.sym([(0.09, -0.05), (0.09, -0.076), (0.1, -0.084), (0.15, -0.084), (0.158, -0.074), (0.158, -0.05),
-           (0.15, -0.05), (0.15, -0.07), (0.145, -0.076), (0.104, -0.076), (0.098, -0.07), (0.098, -0.05)], 0.004, POLY_L, chamfer=0.0)
-    m.sym([(0.112, -0.05), (0.122, -0.05), (0.118, -0.066), (0.11, -0.072)], 0.003, STEEL_L, chamfer=0.0)
-    m.group("Mag", (0, -0.05, 0.25))  # hidden when a mag attachment replaces it
-    # Drum magazine under the receiver, with red shell bases showing.
-    m.cyl((0, -0.12, 0.25), (0.16, 0.07, 0.16), POLY, rot=(0, 0, 90), segments=14)
-    m.cyl((0, -0.12, 0.25), (0.12, 0.072, 0.12), POLY_L, rot=(0, 0, 90), segments=14)
-    m.cyl((0, -0.12, 0.25), (0.04, 0.074, 0.04), STEEL_M, rot=(0, 0, 90), segments=8)
-    m.box((0, -0.06, 0.25), (0.05, 0.03, 0.06), POLY, bevel=0.0)  # drum neck
-    for i in range(5):
-        m.box((0.036, -0.16 + i * 0.012, 0.21 + i * 0.016), (0.003, 0.01, 0.012), SHELL_RED, bevel=0.0)
-    m.group(None)
-    # Barrel inside a vented shroud.
-    tube(m, 0.37, 0.8, 0.024, STEEL_D)
-    tube(m, 0.37, 0.66, 0.046, STEEL_M, segments=10)
-    for z in [0.4 + i * 0.05 for i in range(5)]:
-        for s in (-1, 1):
-            m.box((s * 0.023, 0.02, z), (0.003, 0.016, 0.024), POLY, bevel=0.0)
-    m.sym([(0.3, -0.05), (0.62, -0.05), (0.62, -0.012), (0.3, -0.012)], 0.026, POLY_L, chamfer=0.004)  # foregrip
-    tube(m, 0.795, 0.802, 0.016, POLY)
-    m.group("Stock", (0, 0, 0))  # hidden when a stock attachment replaces it
-    # Fixed polymer stock.
-    m.sym([(0.0, 0.04), (-0.27, 0.03), (-0.29, 0.01), (-0.29, -0.12), (-0.27, -0.13), (-0.12, -0.08), (0.0, -0.05)], 0.024, POLY, chamfer=0.006)
-    m.sym([(-0.29, 0.014), (-0.302, 0.014), (-0.302, -0.124), (-0.29, -0.124)], 0.026, POLY_L, chamfer=0.002)
-    m.group(None)
-    return m
+    from trio import weapon
+    return weapon('hailstorm')
 
 
 def weapon_kestrel_pdw():
-    """Personal defence weapon: sleek bullpup-style shell, top-loaded translucent magazine, thumbhole grip."""
-    m = Model("weapon_kestrel_pdw", triangulate=True)
-    shell = [(-0.18, -0.03), (-0.18, 0.02), (-0.15, 0.045), (0.3, 0.045), (0.36, 0.02), (0.36, -0.03), (0.28, -0.05),
-             (0.2, -0.05), (0.18, -0.03), (0.1, -0.03), (0.06, -0.14), (0.02, -0.14), (0.0, -0.06), (-0.09, -0.07)]
-    m.sym(shell, 0.024, POLY_L, chamfer=0.006)
-    m.sym([(-0.07, -0.03), (0.0, -0.035), (-0.005, -0.06), (-0.075, -0.055)], 0.025, POLY, chamfer=0.0)  # thumbhole shadow
-    m.sym([(-0.16, 0.045), (0.3, 0.045), (0.3, 0.054), (-0.16, 0.054)], 0.022, TAN, chamfer=0.002)  # top cover
-    m.group("Mag", (0, 0.05, 0.06))  # hidden when a mag attachment replaces it
-    m.box((0, 0.058, 0.07), (0.03, 0.01, 0.34), GLASS_G, bevel=0.002)  # translucent magazine on top
-    for z in [-0.08 + i * 0.03 for i in range(11)]:
-        m.box((0, 0.064, z), (0.028, 0.002, 0.004), BRASS, bevel=0.0)  # rounds seen through the mag
-    m.group(None)
-    m.sym([(0.08, -0.03), (0.088, -0.03), (0.084, -0.046), (0.076, -0.05)], 0.003, STEEL_L, chamfer=0.0)  # trigger
-    for s in (-1, 1):
-        m.box((s * 0.025, 0.0, 0.24), (0.003, 0.03, 0.08), POLY, bevel=0.0)  # side grip panels
-        rivet(m, s * 0.024, 0.02, -0.12)
-    m.sym([(0.2, -0.05), (0.24, -0.05), (0.232, -0.11), (0.21, -0.112)], 0.012, POLY, chamfer=0.003)  # finger stop
-    tube(m, 0.36, 0.42, 0.018, STEEL_D)
-    tube(m, 0.418, 0.4205, 0.012, POLY)
-    m.box((-0.025, 0.024, 0.0), (0.006, 0.01, 0.03), STEEL_L, bevel=0.002)  # ambi charging handle
-    m.box((0.025, 0.024, 0.0), (0.006, 0.01, 0.03), STEEL_L, bevel=0.002)
-    return m
+    from trio import weapon
+    return weapon('kestrel_pdw')
 
 
 def weapon_railspike_maul():
-    """Two-handed maul: a railway tie-plate head with a spike on the back, on a long taped steel haft."""
-    m = Model("weapon_railspike_maul", triangulate=True)
-    tube(m, -0.04, 0.66, 0.034, STEEL_M, y=0.0, segments=8)  # haft
-    for z in (0.0, 0.05, 0.1, 0.15, 0.2):
-        tube(m, z, z + 0.035, 0.04, TAN, y=0.0, segments=8)  # grip tape
-    tube(m, -0.06, -0.04, 0.048, STEEL_D, y=0.0, segments=8)  # pommel
-    tube(m, 0.42, 0.45, 0.042, POLY, y=0.0, segments=8)  # second hand wrap
-    # Head: chunky block across the haft (Y), striking face up, spike down.
-    m.box((0, 0.03, 0.72), (0.09, 0.2, 0.16), STEEL_D, bevel=0.012)
-    m.box((0, 0.14, 0.72), (0.1, 0.03, 0.17), STEEL_L, bevel=0.006)  # striking face
-    m.box((0, 0.03, 0.795), (0.094, 0.18, 0.012), RUST, bevel=0.0)  # tie-plate edge
-    for y in (-0.03, 0.05, 0.11):
-        rivet(m, 0.046, y, 0.69, d=0.016)
-        rivet(m, -0.046, y, 0.69, d=0.016)
-    m.cone((0, -0.12, 0.72), (0.05, 0.14, 0.05), STEEL_B, rot=(180, 0, 0), segments=6)  # back spike
-    m.box((0, -0.06, 0.72), (0.06, 0.04, 0.06), STEEL_M, bevel=0.004)
-    m.box((0, 0.03, 0.62), (0.05, 0.06, 0.06), STEEL_M, bevel=0.004)  # collar
-    return m
-
+    from melee import weapon
+    return weapon('railspike_maul')
 
 
 # ----------------------------------------------------------------------------------------------- first-person arms
-# One right arm; the left is the same model mirrored in game. Origin = the centre of the closed fist (where a grip
-# passes through, along Unity Y); fingers wrap in front (+Z), the back of the hand faces +X, and the forearm runs back
-# along -Z. WeaponViewmodel aims +Z from a shoulder point at the weapon's grip, so the arm always reaches the gun.
-
-GLOVE = "C_6F6148"
-GLOVE_L = "C_574B37"
-SLEEVE = "C_49503B"
-SLEEVE_D = "C_363C2C"
-CUFF = "C_2A2B2F"
-
-
-def fp_arm():
-    m = Model("fp_arm")
-    # Back of the hand and palm wrapping the grip.
-    m.box((0.026, 0.0, -0.012), (0.028, 0.088, 0.075), GLOVE, rot=(0, -8, 0), bevel=0.008)
-    m.box((0.036, 0.006, -0.01), (0.008, 0.07, 0.05), GLOVE_L, rot=(0, -8, 0), bevel=0.003)  # knuckle guard
-    # Four curled fingers wrapping round the front of the grip, each a knuckle and a tip.
-    for i, y in enumerate((0.03, 0.01, -0.01, -0.03)):
-        w = 0.021 if i < 3 else 0.018
-        m.box((0.012, y, 0.026), (0.026, w, 0.026), GLOVE, bevel=0.006)
-        m.box((-0.014, y - 0.002, 0.02), (0.022, w * 0.95, 0.024), GLOVE, rot=(0, 25, 0), bevel=0.006)
-    # Thumb over the top of the grip on the far side.
-    m.limb((0.012, 0.03, -0.03), (-0.02, 0.04, 0.012), (0.022, 0.02), GLOVE)
-    m.box((-0.026, 0.042, 0.018), (0.02, 0.019, 0.024), GLOVE, bevel=0.006)
-    # Wrist and glove cuff.
-    tube(m, -0.085, -0.04, 0.056, GLOVE, y=0.0, x=0.022, segments=10)
-    tube(m, -0.13, -0.08, 0.064, CUFF, y=0.0, x=0.022, segments=10)
-    # Forearm: sleeve widening towards the elbow, with a rolled band and a seam.
-    m.cone((0.022, 0.0, -0.4), (0.088, 0.56, 0.088), SLEEVE, rot=(-90, 0, 0), segments=12)
-    tube(m, -0.62, -0.12, 0.078, SLEEVE, y=0.0, x=0.022, segments=12)
-    tube(m, -0.2, -0.14, 0.086, SLEEVE_D, y=0.0, x=0.022, segments=12)
-    m.box((0.022, 0.041, -0.4), (0.008, 0.004, 0.42), SLEEVE_D, bevel=0.0)
-    return m
-
+# First-person arms share the soldier atlas. Build with first_person.py.
 
 # ----------------------------------------------------------------------------------------------- rigged zombies
 # The zm_* models are one skinned mesh on a shared armature (Hips > Spine > Chest > Neck > Head, arms off the Chest,
@@ -3106,7 +2834,6 @@ BUILDERS = [
     weapon_halberd_ar, weapon_breacher_12, weapon_ranger_9, weapon_saber_7, weapon_wasp_smg, weapon_anvil_lmg,
     weapon_tether_cleaver, weapon_mule_launcher,
     enemy_brood, weapon_vesper_dmr, weapon_bulldog_44, weapon_hailstorm, weapon_kestrel_pdw, weapon_railspike_maul,
-    fp_arm,
     obj_generator, obj_terminal, obj_console, obj_cryo, obj_valve, obj_sample_case, obj_keycard, obj_locker,
     eng_sentry_base, eng_sentry_head, eng_drone, eng_barricade, eng_arc_post, obj_nest,
 ]
@@ -3292,224 +3019,33 @@ def preview_weapons(weapons, out_dir):
 #   magazines    mag well bottom centre, hang -Y
 #   stocks       receiver rear on the bore line, extend -Z
 
-def att_mount(m, length, y=0.0, z=0.0, w=0.026):
-    """A rail clamp: low base block with two cross bolts."""
-    m.box((0, y + 0.004, z), (w, 0.008, length), STEEL_M, bevel=0.0015)
-    for s in (-1, 1):
-        m.cyl((s * (w / 2 + 0.001), y + 0.004, z + length * 0.25), (0.007, 0.004, 0.007), STEEL_L, rot=(0, 0, 90), segments=6)
-    m.box((w / 2 + 0.003, y + 0.004, z - length * 0.2), (0.004, 0.006, 0.012), STEEL_L, bevel=0.0)  # throw lever
+def attachment_builder(key):
+    def build():
+        from attachments import attachment
+        return attachment(key)
+    build.__name__ = "att_" + key
+    return build
 
 
-def att_red_dot():
-    """Mini red dot: low body, open hood (no glass, so it reads clearly) centred 0.03 above the rail, red emitter."""
-    m = Model("att_red_dot", triangulate=True)
-    att_mount(m, 0.04, z=-0.004)
-    m.box((0, 0.014, -0.006), (0.028, 0.014, 0.044), POLY, bevel=0.003)  # body
-    for s in (-1, 1):
-        m.box((s * 0.0155, 0.031, 0.008), (0.004, 0.026, 0.016), POLY, bevel=0.0015)  # hood sides
-    m.sym([(0.0, 0.042), (0.016, 0.042), (0.016, 0.048), (0.004, 0.047)], 0.0175, POLY, chamfer=0.001)  # hood top
-    m.cyl((0.016, 0.014, -0.012), (0.012, 0.004, 0.012), STEEL_L, rot=(0, 0, 90), segments=8)  # brightness dial
-    return m
-
-
-def att_holo():
-    """Holographic sight: battery tunnel base, tall open square hood, window centred 0.036 above the rail."""
-    m = Model("att_holo", triangulate=True)
-    att_mount(m, 0.07, z=0.0)
-    m.box((0, 0.013, 0.0), (0.032, 0.014, 0.08), POLY, bevel=0.003)  # body / battery tunnel
-    m.cyl((0, 0.013, 0.041), (0.016, 0.004, 0.016), STEEL_L, rot=(90, 0, 0), segments=8)  # battery cap
-    for s in (-1, 1):
-        m.box((s * 0.018, 0.038, 0.012), (0.004, 0.036, 0.05), POLY, bevel=0.0015)  # hood sides
-    m.box((0, 0.058, 0.012), (0.04, 0.006, 0.05), POLY, bevel=0.0015)  # hood top
-    m.box((0, 0.022, -0.03), (0.022, 0.006, 0.016), STEEL_L, bevel=0.0)  # up/down buttons
-    return m
-
-
-def att_sniper_scope():
-    """Variable scope: 30 mm tube centred 0.048 above the rail, bells front and back, turrets, two rings."""
-    m = Model("att_sniper_scope", triangulate=True)
-    y = 0.048
-    for z in (-0.045, 0.055):  # rings
-        m.box((0, 0.004, z), (0.028, 0.008, 0.02), STEEL_M, bevel=0.0015)  # clamp
-        m.box((0, 0.019, z), (0.016, 0.026, 0.014), STEEL_M, bevel=0.0015)  # riser
-        tube(m, z - 0.008, z + 0.008, 0.038, STEEL_M, y=y, segments=12)
-        m.cyl((0.017, 0.006, z), (0.006, 0.004, 0.006), STEEL_L, rot=(0, 0, 90), segments=6)
-    tube(m, -0.09, 0.1, 0.03, POLY, y=y, segments=12)  # main tube
-    m.cone((0, y, 0.115), (0.044, 0.03, 0.044), POLY, rot=(90, 0, 0), segments=12)  # objective taper (points back)
-    tube(m, 0.12, 0.17, 0.046, POLY, y=y, segments=12)  # objective bell
-    tube(m, 0.17, 0.172, 0.04, GLASS_G, y=y, segments=12)
-    tube(m, -0.14, -0.09, 0.04, POLY, y=y, segments=12)  # eyepiece
-    tube(m, -0.12, -0.112, 0.042, RUBBER, y=y, segments=12)  # zoom ring
-    tube(m, -0.142, -0.14, 0.034, GLASS_G, y=y, segments=12)
-    m.cyl((0, y + 0.022, 0.0), (0.022, 0.016, 0.022), STEEL_M, segments=10)  # elevation turret
-    m.cyl((0.022, y, 0.0), (0.022, 0.016, 0.022), STEEL_M, rot=(0, 0, 90), segments=10)  # windage turret
-    m.cyl((-0.019, y, 0.0), (0.016, 0.01, 0.016), STEEL_L, rot=(0, 0, 90), segments=8)  # parallax
-    return m
-
-
-def att_compensator():
-    """Ported compensator for a ~0.02 bore barrel: clamp collar, three top ports, side slots, crown."""
-    m = Model("att_compensator", triangulate=True)
-    tube(m, 0.0, 0.012, 0.028, STEEL_M, y=0.0)  # collar
-    tube(m, 0.012, 0.07, 0.026, STEEL_D, y=0.0, segments=10)
-    for z in (0.026, 0.04, 0.054):
-        m.box((0, 0.0125, z), (0.012, 0.003, 0.007), POLY, bevel=0.0)  # top ports
-        for s in (-1, 1):
-            m.box((s * 0.0125, 0.0, z), (0.003, 0.012, 0.007), POLY, bevel=0.0)
-    tube(m, 0.07, 0.0705, 0.012, POLY, y=0.0)  # bore
-    return m
-
-
-def att_long_barrel():
-    """Barrel extension: threaded collar, fluted extension, crowned muzzle."""
-    m = Model("att_long_barrel", triangulate=True)
-    tube(m, 0.0, 0.018, 0.026, STEEL_M, y=0.0)
-    tube(m, 0.018, 0.16, 0.02, STEEL_D, y=0.0, segments=10)
-    for a in range(4):
-        ang = math.radians(a * 90 + 45)
-        m.box((math.cos(ang) * 0.0095, math.sin(ang) * 0.0095, 0.09), (0.003, 0.003, 0.1), POLY, rot=(0, 0, a * 90 + 45), bevel=0.0)
-    tube(m, 0.155, 0.165, 0.022, STEEL_L, y=0.0)  # crown
-    tube(m, 0.165, 0.1655, 0.011, POLY, y=0.0)
-    return m
-
-
-def att_foregrip():
-    """Vertical foregrip: rail clamp, raked grip with finger ribs, rubber cap."""
-    m = Model("att_foregrip", triangulate=True)
-    m.box((0, -0.006, 0.0), (0.028, 0.012, 0.045), STEEL_M, bevel=0.0015)
-    m.box((0.016, -0.006, -0.01), (0.004, 0.008, 0.012), STEEL_L, bevel=0.0)
-    m.limb((0, -0.012, 0.0), (0, -0.095, -0.012), (0.026, 0.026), POLY, kind="cyl")
-    for t in (0.35, 0.55, 0.75):
-        m.limb((0, -0.012 - 0.083 * t + 0.003, -0.012 * t), (0, -0.012 - 0.083 * t - 0.003, -0.012 * t), (0.029, 0.029), POLY_L, kind="cyl")
-    m.limb((0, -0.092, -0.0115), (0, -0.102, -0.013), (0.03, 0.03), RUBBER, kind="cyl")
-    return m
-
-
-def att_laser():
-    """Laser module: clamp, boxy housing, red laser lens and a green-tinted torch lens, rear pressure switch."""
-    m = Model("att_laser", triangulate=True)
-    m.box((0, -0.004, 0.0), (0.024, 0.008, 0.05), STEEL_M, bevel=0.0015)
-    m.box((0, -0.022, 0.002), (0.028, 0.028, 0.066), POLY, bevel=0.003)
-    tube(m, 0.035, 0.037, 0.012, DOT_R, y=-0.016, x=-0.006)
-    tube(m, 0.035, 0.037, 0.012, GLASS_G, y=-0.026, x=0.005)
-    m.box((0, -0.022, -0.033), (0.014, 0.012, 0.004), RUBBER, bevel=0.0)  # switch
-    m.box((0.0145, -0.022, 0.0), (0.002, 0.014, 0.03), STEEL_L, bevel=0.0)  # adjuster panel
-    return m
-
-
-def att_ext_mag_curved():
-    """Extended curved rifle mag (about 1.5x the stock one), steel with a polymer floor plate."""
-    m = Model("att_ext_mag_curved", triangulate=True)
-    curved_mag(m, (-0.034, 0.0), 0.031, 0.29, 0.15, 0.028, 0.016, STEEL_M, steps=9)
-    m.sym([(0.112, -0.292), (0.214, -0.28), (0.218, -0.296), (0.114, -0.308)], 0.018, POLY, chamfer=0.002)
-    for i in range(4):  # stiffening ribs
-        t = (i + 1) / 5
-        m.box((0, -0.29 * t, 0.15 * t * t + 0.012), (0.034, 0.004, 0.05), STEEL_D, rot=(-25 * t, 0, 0), bevel=0.0)
-    return m
-
-
-def att_ext_mag_stick():
-    """Extended straight stick mag for SMGs, pistols and the DMR (scaled per gun)."""
-    m = Model("att_ext_mag_stick", triangulate=True)
-    m.sym([(-0.022, 0.0), (0.022, 0.0), (0.03, -0.27), (-0.016, -0.27)], 0.014, STEEL_M, chamfer=0.003)
-    for i in range(7):
-        y = -0.03 - i * 0.034
-        m.box((0, y, 0.002 + i * 0.001), (0.03, 0.006, 0.042), STEEL_D, bevel=0.0)
-    m.sym([(-0.02, -0.268), (0.034, -0.268), (0.036, -0.282), (-0.02, -0.282)], 0.016, POLY, chamfer=0.002)
-    m.box((0, -0.25, 0.031), (0.028, 0.02, 0.004), TAN, bevel=0.0)  # pull tab
-    return m
-
-
-def att_ext_mag_top():
-    """Kestrel's extended top mag: longer translucent case that overhangs the back of the receiver."""
-    m = Model("att_ext_mag_top", triangulate=True)
-    m.box((0, 0.008, -0.04), (0.032, 0.016, 0.44), GLASS_G, bevel=0.002)
-    m.box((0, 0.008, -0.264), (0.034, 0.018, 0.012), POLY, bevel=0.002)  # end cap
-    for i in range(14):
-        m.box((0, 0.0165, -0.24 + i * 0.03), (0.028, 0.002, 0.004), BRASS, bevel=0.0)
-    return m
-
-
-def att_ext_drum():
-    """Big drum for the Hailstorm and Anvil: wider and deeper than the Hailstorm's stock drum, with a wind key."""
-    m = Model("att_ext_drum", triangulate=True)
-    m.box((0, -0.02, 0.0), (0.05, 0.04, 0.06), POLY, bevel=0.002)  # neck
-    m.cyl((0, -0.11, 0.0), (0.2, 0.09, 0.2), POLY, rot=(0, 0, 90), segments=16)
-    m.cyl((0, -0.11, 0.0), (0.16, 0.092, 0.16), POLY_L, rot=(0, 0, 90), segments=16)
-    m.cyl((0, -0.11, 0.0), (0.05, 0.094, 0.05), STEEL_M, rot=(0, 0, 90), segments=8)
-    m.box((0.05, -0.11, 0.0), (0.006, 0.01, 0.05), STEEL_L, bevel=0.0)  # wind key
-    for i in range(7):
-        ang = math.radians(200 + i * 22)
-        m.box((0.0465, -0.11 + math.sin(ang) * 0.065, math.cos(ang) * 0.065), (0.003, 0.012, 0.012), SHELL_RED, bevel=0.0)
-    return m
-
-
-def att_fast_mag():
-    """Fast mag: two stick mags taped side by side, the spare offset forward (shown at rifle-mag size)."""
-    m = Model("att_fast_mag", triangulate=True)
-    for x, dz in ((0.0, 0.0), (-0.034, 0.012)):
-        m.sym([(-0.03 + dz, 0.0 - (0.0 if x == 0 else 0.03)), (0.03 + dz, 0.0 - (0.0 if x == 0 else 0.03)),
-               (0.05 + dz, -0.2), (-0.012 + dz, -0.2)], 0.0155, STEEL_M, chamfer=0.003, x=x)
-        m.sym([(-0.014 + dz, -0.198), (0.054 + dz, -0.198), (0.056 + dz, -0.21), (-0.014 + dz, -0.21)], 0.017, POLY, chamfer=0.002, x=x)
-    for y in (-0.07, -0.15):
-        m.box((-0.017, y, 0.016 + (-y) * 0.1), (0.072, 0.022, 0.07), TAN, bevel=0.003)  # tape wraps
-    return m
-
-
-def att_speedloader():
-    """Bulldog fast mag: six-round speedloader with a knurled knob (rides on the belt, shown on its own)."""
-    m = Model("att_speedloader", triangulate=True)
-    m.cyl((0, 0.0, 0.0), (0.054, 0.016, 0.054), POLY, rot=(90, 0, 0), segments=12)
-    m.cyl((0, 0.0, -0.016), (0.02, 0.018, 0.02), STEEL_L, rot=(90, 0, 0), segments=8)
-    for a in range(6):
-        ang = a * math.pi / 3
-        x, y = 0.017 * math.cos(ang), 0.017 * math.sin(ang)
-        m.cyl((x, y, 0.018), (0.011, 0.03, 0.011), BRASS, rot=(90, 0, 0), segments=8)
-        m.cyl((x, y, 0.035), (0.009, 0.006, 0.009), STEEL_D, rot=(90, 0, 0), segments=8)
-    return m
-
-
-def att_light_stock():
-    """Skeleton stock: buffer tube, two thin struts, small rubber pad (light, quick to aim)."""
-    m = Model("att_light_stock", triangulate=True)
-    tube(m, -0.12, 0.0, 0.026, STEEL_M, y=0.0, segments=10)
-    m.sym([(-0.02, 0.012), (-0.24, 0.006), (-0.24, -0.006), (-0.02, 0.0)], 0.012, POLY, chamfer=0.002)
-    m.sym([(-0.04, -0.012), (-0.24, -0.09), (-0.24, -0.102), (-0.04, -0.024)], 0.012, POLY, chamfer=0.002)
-    m.sym([(-0.24, 0.016), (-0.256, 0.016), (-0.256, -0.112), (-0.24, -0.112)], 0.022, RUBBER, chamfer=0.003)
-    m.box((0, -0.03, -0.08), (0.02, 0.012, 0.02), STEEL_L, bevel=0.0)  # adjust latch
-    return m
-
-
-def att_heavy_stock():
-    """Padded precision stock: solid body, raised cheek pad, thick recoil pad, sling cup (steadier, slower)."""
-    m = Model("att_heavy_stock", triangulate=True)
-    m.sym([(0.0, 0.03), (-0.06, 0.028), (-0.29, 0.024), (-0.3, 0.012), (-0.3, -0.125), (-0.285, -0.135),
-           (-0.15, -0.095), (-0.05, -0.06), (0.0, -0.045)], 0.026, POLY_L, chamfer=0.006)
-    m.sym([(-0.09, 0.028), (-0.26, 0.026), (-0.26, 0.05), (-0.24, 0.058), (-0.11, 0.058), (-0.09, 0.046)], 0.022, TAN, chamfer=0.004)  # cheek pad
-    m.sym([(-0.3, 0.02), (-0.33, 0.02), (-0.33, -0.13), (-0.3, -0.138)], 0.03, RUBBER, chamfer=0.005)  # recoil pad
-    for y in (-0.01, -0.05, -0.09):
-        m.box((0, y, -0.331), (0.056, 0.004, 0.003), POLY, bevel=0.0)
-    m.cyl((-0.027, -0.1, -0.22), (0.014, 0.006, 0.014), STEEL_L, rot=(0, 0, 90), segments=8)  # sling cup
-    return m
-
-
-ATTACHMENTS = [att_red_dot, att_holo, att_sniper_scope, att_compensator, att_long_barrel, att_foregrip, att_laser,
-               att_ext_mag_curved, att_ext_mag_stick, att_ext_mag_top, att_ext_drum, att_fast_mag, att_speedloader,
-               att_light_stock, att_heavy_stock]
+ATTACHMENTS = [attachment_builder(key) for key in (
+    "red_dot", "holo", "sniper_scope", "compensator", "long_barrel", "foregrip", "laser",
+    "ext_mag_curved", "ext_mag_stick", "ext_mag_top", "ext_drum", "fast_mag", "speedloader",
+    "light_stock", "heavy_stock",
+)]
 
 # Mount points per gun (Unity space): rail (y, z) from WeaponSights; muzzle (y, z) and barrel diameter; underbarrel
 # clamp (y, z). Used only to lay the attachments onto the guns for the review renders.
 MOUNTS = {
     "weapon_halberd_ar":    dict(rail=(0.066, 0.15), muzzle=(0.02, 0.65), bore=0.024, under=(-0.005, 0.40)),
-    "weapon_breacher_12":   dict(rail=(0.046, 0.14), muzzle=(0.02, 0.8), bore=0.03, under=(-0.035, 0.7)),
-    "weapon_ranger_9":      dict(rail=(0.044, 0.09), muzzle=(0.02, 0.2415), bore=0.018, under=(-0.022, 0.165)),
-    "weapon_wasp_smg":      dict(rail=(0.052, 0.115), muzzle=(0.02, 0.42), bore=0.022, under=(-0.028, 0.26)),
-    "weapon_anvil_lmg":     dict(rail=(0.087, 0.2), muzzle=(0.02, 0.9), bore=0.034, under=(-0.03, 0.62)),
-    "weapon_mule_launcher": dict(rail=(0.105, 0.12), muzzle=(0.02, 0.65), bore=0.08, under=(-0.015, 0.42)),
-    "weapon_vesper_dmr":    dict(rail=(0.052, 0.15), muzzle=(0.02, 0.65), bore=0.017, under=(-0.028, 0.45)),
-    "weapon_bulldog_44":    dict(rail=(0.047, 0.11), muzzle=(0.022, 0.2415), bore=0.02, under=(-0.008, 0.17)),
-    "weapon_hailstorm":     dict(rail=(0.05, 0.18), muzzle=(0.02, 0.8), bore=0.024, under=(-0.05, 0.5)),
-    "weapon_kestrel_pdw":   dict(rail=(0.065, 0.12), muzzle=(0.02, 0.42), bore=0.018, under=(-0.04, 0.32)),
+    "weapon_breacher_12":   dict(rail=(0.053, 0.122), muzzle=(0.02, 0.758), bore=0.032, under=(-0.0415, 0.653)),
+    "weapon_ranger_9":      dict(rail=(0.044, 0.05), muzzle=(0.02, 0.201), bore=0.018, under=(-0.022, 0.158)),
+    "weapon_wasp_smg":      dict(rail=(0.061, 0.145), muzzle=(0.02, 0.405), bore=0.023, under=(-0.017, 0.347)),
+    "weapon_anvil_lmg":     dict(rail=(0.087, 0.172), muzzle=(0.02, 0.813), bore=0.034, under=(-0.026, 0.527)),
+    "weapon_mule_launcher": dict(rail=(0.115, 0.156), muzzle=(0.043, 0.572), bore=0.08, under=(-0.0315, 0.475)),
+    "weapon_vesper_dmr":    dict(rail=(0.064, 0.145), muzzle=(0.02, 0.801), bore=0.026, under=(-0.026, 0.464)),
+    "weapon_bulldog_44":    dict(rail=(0.044, 0.092), muzzle=(0.028, 0.266), bore=0.03, under=(-0.0075, 0.201)),
+    "weapon_hailstorm":     dict(rail=(0.07, 0.159), muzzle=(0.02, 0.579), bore=0.036, under=(-0.034, 0.3)),
+    "weapon_kestrel_pdw":   dict(rail=(0.096, 0.115), muzzle=(0.02, 0.383), bore=0.021, under=(-0.035, 0.257)),
 }
 
 # One example loadout per gun for the fitted renders (optic, muzzle, underbarrel).
@@ -3618,6 +3154,10 @@ def preview_attachments(atts, guns, out_dir):
             continue
         mt = MOUNTS[gname]
         temp = [_show(gun)]
+        if any(an in OPTICS for an in names):
+            for child in temp[0].children:
+                if child.name.startswith("Irons"):
+                    child.hide_render = True
         for an in names:
             src = atts[an]
             if an in OPTICS:
@@ -3672,7 +3212,20 @@ def main():
     built = []
     tex_dir = os.path.join(ROOT, "Assets", "_Project", "Resources", "Textures", "Models")
     for b in BUILDERS + ATTACHMENTS:
+        if b.__name__.startswith(("eng_", "obj_")) and "--force" not in argv:
+            print("skipped", b.__name__, "(articulated model built by engineering.py or objectives.py)")
+            continue
         model = b()
+        if model.name.startswith("prop_") and model.name != "prop_rubble" and "--force" not in argv:
+            print("skipped", model.name, "(built by map_props.py)")
+            for p in model.parts:
+                bpy.data.objects.remove(p, do_unlink=True)
+            continue
+        if model.name in ("fob_booth", "fob_booth_wide", "supply_cache") and "--force" not in argv:
+            print("skipped", model.name, "(articulated model built by halcyon.py)")
+            for p in model.parts:
+                bpy.data.objects.remove(p, do_unlink=True)
+            continue
         if os.path.exists(os.path.join(tex_dir, model.name + "_albedo.png")) and "--force" not in argv:
             print("skipped", model.name, "(a generated model from import_generated.py replaces it; --force rebuilds it)")
             for p in model.parts:

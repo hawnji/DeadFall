@@ -13,6 +13,7 @@ namespace Deadfall.Game
     {
         private float _health, _max;
         private Transform _body;
+        private readonly Transform[] _sacs = new Transform[7];
 
         public ushort NetTargetId { get; private set; }
         public byte ObjectiveId { get; private set; }
@@ -43,7 +44,11 @@ namespace Deadfall.Game
             n._body = body.transform;
             // Blender model (fit to the body sphere, so it pulses with it); the sphere keeps its collider and hurtbox.
             GameObject model = ModelLibrary.Spawn("obj_nest", body.transform);
-            if (model != null) body.GetComponent<Renderer>().enabled = false;
+            if (model != null)
+            {
+                body.GetComponent<Renderer>().enabled = false;
+                for (int i = 0; i < n._sacs.Length; i++) n._sacs[i] = model.transform.Find("Pustule" + i);
+            }
             InteractGlow.AddRainbow(root, () => n.IsAlive);
             NetTargets.Register(n);
             return n;
@@ -80,6 +85,9 @@ namespace Deadfall.Game
         {
             float pulse = 1f + Mathf.Sin(Time.time * 3f) * 0.05f;
             _body.localScale = new Vector3(2.2f * pulse, 1.5f / pulse, 2.2f * pulse);
+            for (int i = 0; i < _sacs.Length; i++)
+                if (_sacs[i] != null)
+                    _sacs[i].localScale = Vector3.one * (1f + .19f * Mathf.Sin(Time.time * 5f - i * 1.1f));
         }
 
         private void OnDestroy() => NetTargets.Unregister(this);

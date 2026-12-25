@@ -98,6 +98,7 @@ namespace Deadfall.Enemies
         private NavMeshAgent _agent;
         private Transform _visual;
         private IEnemyRig _rig;
+        private Transform _mouth;
         private static int _viewerFrame = -1;
         private static Vector3 _viewer;
 
@@ -156,6 +157,8 @@ namespace Deadfall.Enemies
         /// <summary>Max health after the surge's health scale (GAME_DESIGN §8).</summary>
         public float MaxHealth => _maxHealth;
         public bool IsAlive => _health > 0f;
+        // Turrets may hold an interface reference until the next targeting pass, even after pooling.
+        bool IHostile.IsAlive => this != null && isActiveAndEnabled && IsAlive;
         public float DamageReduction => Mathf.Min(0.8f, _stats.DamageReduction + AuraReduction);
         /// <summary>This enemy's live stats (after traits and phase).</summary>
         public EnemyStats Stats => _stats;
@@ -360,6 +363,7 @@ namespace Deadfall.Enemies
             System.Func<string, Color?> tint = slot => slot == "Skin" ? skin : slot == "SkinDark" ? dark : (Color?)null;
             // The rigged, animated zombie when there is one for this body; else the limb-swing model.
             string zm = RiggedModelFor(_definition.BodyType);
+            if (_definition.ContentId == "enemy.goliath" && ModelLibrary.Has("zm_goliath")) zm = "zm_goliath";
             // The Orderly has its own model (scrubs, mask, restraints) on the Specimen frame.
             if (_definition.IsBoss && _definition.BossKind == SpecimenKind.Orderly && ModelLibrary.Has("zm_orderly")) zm = "zm_orderly";
             // The Stalker has its own model (hooded, charred) on the Lean frame, built at the Lean's 1.65 m like zm_lean.
@@ -380,6 +384,7 @@ namespace Deadfall.Enemies
                 if (model == null) return;
                 _rig = EnemyRig.Bind(model.transform, _visual, _definition.Height, _definition.BodyType == EnemyBodyType.Crawler);
             }
+            if (_rig is ZombieAnimator && zm == "zm_goliath") { h0 = 3f; r0 = .85f; }
             float sr = _definition.Radius / r0, sh = _definition.Height / h0;
             model.transform.localScale = new Vector3(sr, sh, sr);
             ModelLibrary.HideExcept(_visual, model.transform, r =>
@@ -387,7 +392,11 @@ namespace Deadfall.Enemies
                 foreach (PhasePart p in _phaseParts) if (p.Go != null && r.transform.IsChildOf(p.Go.transform)) return true;
                 return false;
             });
-            if (_rig is ZombieAnimator) FitHeadToModel(model, zm);
+            if (_rig is ZombieAnimator)
+            {
+                FitHeadToModel(model, zm);
+                _mouth = FindDeep(model.transform, "MouthMarker");
+            }
         }
 
         /// <summary>
@@ -515,7 +524,7 @@ namespace Deadfall.Enemies
         }
 
         /// <summary>The rigged zm_* model with animation clips for a body type (built at the same nominal size as
-        /// <see cref="ModelFor"/>), or null. Crawlers and the Broodmother keep their limb-swing models.</summary>
+        /// <see cref="ModelFor"/>), or null.</summary>
         internal static string RiggedModelFor(EnemyBodyType body)
         {
             switch (body)
@@ -527,6 +536,8 @@ namespace Deadfall.Enemies
                 case EnemyBodyType.Spitter: return "zm_spitter";
                 case EnemyBodyType.Alpha: return "zm_alpha";
                 case EnemyBodyType.Specimen: return "zm_specimen";
+                case EnemyBodyType.Crawler: return "zm_crawler";
+                case EnemyBodyType.Brood: return "zm_brood";
                 default: return null;
             }
         }
@@ -710,6 +721,7 @@ namespace Deadfall.Enemies
             HomeBlocker = null;
             _targetDistance = 0f;
             _ventStage = 0;
+            _onVentTravel = null;
             foreach (Collider c in _hurtColliders) c.enabled = true;
             _visual.localRotation = Quaternion.identity;
             _visual.localScale = Vector3.one;
@@ -793,8 +805,11 @@ namespace Deadfall.Enemies
             else transform.position = Vector3.Lerp(transform.position, _mirrorPos, 1f - Mathf.Exp(-14f * dt));
             Quaternion want = Quaternion.Euler(0f, _mirrorYaw, 0f);
             transform.rotation = Quaternion.Slerp(transform.rotation, want, 1f - Mathf.Exp(-16f * dt));
-            Pose(now);
+            Pose(now, dt);
         }
+
+        // Scene teardown can destroy active enemies without returning them to the pool.
+        private void OnDestroy() => Hostiles.Unregister(this);
 
         internal void Deactivate()
         {
@@ -927,14 +942,15 @@ namespace Deadfall.Enemies
 
         // ---------------------------------------------------------------- crawl vents (Creepers)
 
-        private const float VentSinkSeconds = 0.4f;
-        private const float VentRiseSeconds = 0.45f;
+        public const float VentSinkSeconds = 0.4f;
+        public const float VentRiseSeconds = 0.45f;
         private const float VentSinkDepth = 1.4f;
         /// <summary>Inside a vent the body waits this far under the floor (out of sight and out of reach).</summary>
         private const float VentHideDepth = 3f;
         private int _ventStage; // 0 none, 1 sinking into the grate, 2 crawling, 3 climbing out
         private double _ventStageEnds;
         private float _ventTravel;
+        private System.Action<float> _onVentTravel;
         private Vector3 _ventFrom, _ventTo;
 
         /// <summary>True from the moment it dives into a crawl vent until it has climbed out of another.</summary>
@@ -945,7 +961,7 @@ namespace Deadfall.Enemies
         /// after <paramref name="travelSeconds"/>. While inside it is below the floor with its hurtboxes off; mirrors
         /// follow the position, so clients see it sink and climb out.
         /// </summary>
-        public bool EnterVent(Vector3 grate, Vector3 exit, float travelSeconds)
+        public bool EnterVent(Vector3 grate, Vector3 exit, float travelSeconds, System.Action<float> onTravel = null)
         {
             if (!IsAlive || _mirrored || InVent) return false;
             if (_agent.enabled)
@@ -960,6 +976,7 @@ namespace Deadfall.Enemies
             _ventTravel = Mathf.Max(0.5f, travelSeconds);
             transform.position = grate;
             _ventStage = 1;
+            _onVentTravel = onTravel;
             _ventStageEnds = Time.timeAsDouble + VentSinkSeconds;
             return true;
         }
@@ -976,6 +993,8 @@ namespace Deadfall.Enemies
                     transform.position = _ventFrom + Vector3.down * VentHideDepth;
                     _ventStage = 2;
                     _ventStageEnds = now + _ventTravel;
+                    _onVentTravel?.Invoke(_ventTravel);
+                    _onVentTravel = null;
                     return;
                 case 2:
                     if (left > 0f) return;
@@ -1097,6 +1116,8 @@ namespace Deadfall.Enemies
                 Now = now, HasTarget = hasTarget, TargetDistance = _targetDistance, HasLineOfSight = _hasLineOfSight,
             });
             EnemyStats s = _stats;
+            if ((o.Strike || o.Shoot || o.Explode) && _rig is ZombieAnimator animated)
+                animated.Contact(o.Shoot);
             if (o.Explode)
             {
                 // Detonated on contact: the brain is already dead; the body dies (no killer, no credits) and bursts.
@@ -1106,7 +1127,10 @@ namespace Deadfall.Enemies
                 return;
             }
             if (o.Shoot && hasTarget)
-                EnemyAttacks.Spit(this, MouthPoint, Lead(targetPos), s);
+            {
+                Vector3 origin = _mouth != null ? _mouth.position : MouthPoint;
+                EnemyAttacks.Spit(this, origin, Lead(origin, targetPos), s);
+            }
             float speedScale = (1f + AuraSpeedBonus) * (now < _slowUntil ? 1f - _slow : 1f);
             // Off the NavMesh (e.g. spawned in a bad spot): think and attack, but don't drive the agent.
             bool onMesh = _agent.isOnNavMesh;
@@ -1149,7 +1173,7 @@ namespace Deadfall.Enemies
                 DealDamage(s.AttackDamage, targetPos);
 
             Face(o, hasTarget, targetPos, dt, s);
-            Pose(now);
+            Pose(now, dt);
         }
 
         private NavMeshPath _blockerPath;
@@ -1170,11 +1194,11 @@ namespace Deadfall.Enemies
         private Vector3 MouthPoint => transform.position + Vector3.up * (_definition.Height * 0.8f) + transform.forward * (_definition.Radius + 0.2f);
 
         /// <summary>Aims where the target will be when the glob lands (half lead, so strafing still dodges it).</summary>
-        private Vector3 Lead(Vector3 targetPos)
+        private Vector3 Lead(Vector3 origin, Vector3 targetPos)
         {
             Vector3 v = Vector3.zero;
             if (_target?.TargetTransform != null && _target.TargetTransform.TryGetComponent(out CharacterController cc)) v = cc.velocity;
-            float t = Vector3.Distance(MouthPoint, targetPos) / Mathf.Max(1f, _stats.ProjectileSpeed);
+            float t = Vector3.Distance(origin, targetPos) / Mathf.Max(1f, _stats.ProjectileSpeed);
             return targetPos + Flat(v) * (t * 0.5f);
         }
 
@@ -1293,7 +1317,7 @@ namespace Deadfall.Enemies
         }
 
         /// <summary>Placeholder body language so wind-ups and staggers read clearly without animations.</summary>
-        private void Pose(double now)
+        private void Pose(double now, float dt)
         {
             float p = _brain.StateProgress(now);
             Quaternion rot = Quaternion.identity;
@@ -1317,7 +1341,7 @@ namespace Deadfall.Enemies
             if (_dodgeRemaining > 0f) rot *= Quaternion.Euler(0f, 0f, 18f * _dodgeLean * Mathf.Clamp01(_dodgeRemaining / (DodgeRules.Distance * 0.5f)));
             _visual.localRotation = rot;
             _visual.localScale = scale;
-            _rig?.Tick(transform.position, _brain.State, p, true, (float)now, Time.deltaTime, Viewer);
+            _rig?.Tick(transform.position, _brain.State, p, true, (float)now, dt, Viewer);
         }
 
         private static Vector3 Flat(Vector3 v) => new Vector3(v.x, 0f, v.z);

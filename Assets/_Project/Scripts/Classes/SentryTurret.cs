@@ -27,6 +27,7 @@ namespace Deadfall.Classes
         private bool _mirror;
         private IHostile _target;
         private Transform _head;
+        private SentryMotion _motion;
         private Material _bodyMat;
 
         public GameObject Owner { get; private set; }
@@ -60,6 +61,7 @@ namespace Deadfall.Classes
             // A smaller copy of the scrap-built sentry over the placeholder parts; its accent panels take the health tint.
             Transform baseModel = turret.Dress("eng_sentry_base", root.transform);
             Transform headModel = turret.Dress("eng_sentry_head", turret._head);
+            turret._motion = new SentryMotion(baseModel, headModel, turret._head, ModelScale);
             if (baseModel != null && headModel != null)
                 foreach (Renderer r in root.GetComponentsInChildren<Renderer>(true))
                     if (!r.transform.IsChildOf(baseModel) && !r.transform.IsChildOf(headModel)) r.enabled = false;
@@ -106,6 +108,7 @@ namespace Deadfall.Classes
 
         private void Update()
         {
+            _motion.Tick(Time.deltaTime);
             double now = Time.timeAsDouble;
             if (!_mirror && now >= _expiresAt)
             {
@@ -128,7 +131,7 @@ namespace Deadfall.Classes
             if (now < _nextShot || Vector3.Angle(_head.forward, to) > 8f) return;
             _nextShot = now + _shotInterval;
             Vector3 end = _target.AimPoint;
-            TracerPool.Instance.Spawn(muzzle + _head.forward * 0.7f, end);
+            TracerPool.Instance.Spawn(_motion.Fire(), end);
             GameAudio.Play(SfxId.ShotTurret, muzzle);
             if (_mirror) return;
 

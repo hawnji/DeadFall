@@ -92,13 +92,14 @@ namespace Deadfall.Game
             Box(booth, "Screen", new Vector3(0f, 2.2f, -2.0f), new Vector3(w * 0.5f, 1.4f, 0.05f), c * 0.6f, collider: false);
             GameObject desk = Box(booth, "Console", new Vector3(0f, 0.55f, 0f), new Vector3(wide ? 3.2f : 2f, 1.1f, 0.9f), new Color(0.3f, 0.32f, 0.35f));
             Box(booth, "Glow", new Vector3(0f, 1.12f, 0f), new Vector3(0.9f, 0.04f, 0.8f), c, collider: false);
-            // Blender model (T-58): one piece for the whole booth; the boxes above keep their colliders.
+            // Keep the original console and walls for interaction and collision.
             GameObject model = ModelLibrary.Spawn(wide ? "fob_booth_wide" : "fob_booth", booth, slot => ModelLibrary.SlotFromAccent(slot, c));
             if (model != null) ModelLibrary.HideExcept(booth, model.transform);
             // Info board over the booth's big screen (just in front of it).
             FacilityBoard.Build(booth, facility, new Vector3(0f, 2.2f, -1.95f), w * 0.5f, 1.4f);
             var t = desk.AddComponent<FobTerminal>();
             t.Facility = facility;
+            if (model != null) t.BindModel(model.transform, wide);
             InteractGlow.Add(model != null ? model : desk, InteractGlow.Objectives);
             return t;
         }

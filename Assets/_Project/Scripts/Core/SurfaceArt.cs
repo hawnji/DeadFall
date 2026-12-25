@@ -4,7 +4,8 @@ using UnityEngine;
 namespace Deadfall.Core
 {
     /// <summary>What a surface is made of; picks its texture set (Resources/Textures/&lt;name&gt;_albedo/_normal).</summary>
-    public enum Surface : byte { None, Concrete, Plaster, Metal, Wood, Dirt, FloorTile, WallPanel, CeilingTile, Brick }
+    public enum Surface : byte { None, Concrete, Plaster, Metal, Wood, Dirt, FloorTile, WallPanel, CeilingTile, Brick,
+        Isolation, IsolationLane, Triage, TriageLane, Service, ServiceLane, Coffer, Acoustic, Soffit, Kickplate }
 
     /// <summary>
     /// Textured surfaces for the code-built world (maps, FOB, sandbox). Textures come from
@@ -37,6 +38,17 @@ namespace Deadfall.Core
             Surface.WallPanel => new Spec("wallpanel", 2f, 0.28f, 0.9f),
             Surface.CeilingTile => new Spec("ceilingtile", 4f, 0.05f, 0.8f),
             Surface.Brick => new Spec("brick", 2f, 0.1f, 1f),
+            // The lane spans one 4 m cell with a 12 mm expansion joint.
+            Surface.Isolation => new Spec("isolation", 3.988f, .36f, 1f),
+            Surface.IsolationLane => new Spec("isolation_lane", 3.988f, .36f, 1f),
+            Surface.Triage => new Spec("triage", 3.988f, .42f, 1f),
+            Surface.TriageLane => new Spec("triage_lane", 3.988f, .42f, 1f),
+            Surface.Service => new Spec("service", 3.988f, .69f, 1f),
+            Surface.ServiceLane => new Spec("service_lane", 3.988f, .69f, 1f),
+            Surface.Coffer => new Spec("coffer", 4f, .31f, 1f),
+            Surface.Acoustic => new Spec("acoustic", 4f, .08f, 1f),
+            Surface.Soffit => new Spec("soffit", 4f, .14f, 1f),
+            Surface.Kickplate => new Spec("kickplate", 4f, .38f, 1f),
             _ => default,
         };
 

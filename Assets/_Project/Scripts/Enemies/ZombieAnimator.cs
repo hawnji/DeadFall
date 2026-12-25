@@ -17,10 +17,10 @@ namespace Deadfall.Enemies
     /// </summary>
     public sealed class ZombieAnimator : MonoBehaviour, IEnemyRig
     {
-        private enum Clip { Idle, Walk, Run, Attack, Hit, Spit, Convulse, Death }
+        private enum Clip { Idle, Walk, Run, Attack, Hit, Spit, Convulse, Death, Charge }
 
-        private static readonly string[] Names = { "Idle", "Walk", "Run", "Attack", "Hit", "Spit", "Convulse", "Death" };
-        private const int Count = 8;
+        private static readonly string[] Names = { "Idle", "Walk", "Run", "Attack", "Hit", "Spit", "Convulse", "Death", "Charge" };
+        private const int Count = 9;
         private const float FarSqr = 55f * 55f;
         private const float FarInterval = 0.25f;
         private const float Fade = 0.14f;
@@ -28,8 +28,10 @@ namespace Deadfall.Enemies
         private const float WalkSpeedRef = 1.2f;
         private const float RunSpeedRef = 3.4f;
         // Where the brain's wind-ups end inside the one-shot clips (the strike / spit frame).
-        private const float AttackStrike = 0.42f;
-        private const float SpitRelease = 0.6f;
+        private float _attackStrike = 0.42f;
+        private float _walkStride, _runStride;
+        private float _spitRelease = 0.6f;
+        private bool _detonates, _chargeRecovery;
 
         private PlayableGraph _graph;
         private AnimationMixerPlayable _mixer;
@@ -93,12 +95,34 @@ namespace Deadfall.Enemies
             }
 
             var z = model.AddComponent<ZombieAnimator>();
-            z.Build(animator, found, height);
+            z.Build(animator, found, height, modelId);
             return z;
         }
 
-        private void Build(Animator animator, AnimationClip[] clips, float height)
+        private void Build(Animator animator, AnimationClip[] clips, float height, string modelId)
         {
+            // Distances and contact key from character_motion.py. Enemy applies its
+            // width/depth scale after Bind, so sample the actual scale in Locomotion.
+            switch (modelId)
+            {
+                case "zm_standard": _walkStride = 1.02f; _runStride = 1.95f; break;
+                case "zm_lean": _walkStride = 1.42f; _runStride = 2.86f; break;
+                case "zm_stalker": _walkStride = 1.19f; _runStride = 2.39f; break;
+                case "zm_plated": _walkStride = 1.18f; _runStride = 2.26f; break;
+            }
+            if (_walkStride > 0f) _attackStrike = 11f / 27f;
+            // Motion.blend uses a separate contact marker for each take at 30 fps.
+            switch (modelId)
+            {
+                case "zm_goliath": SetMotion(1.28847f, 2.33022f, 30, 66); break;
+                case "zm_bloated": SetMotion(.81105f, 1.62210f, 21, 21); _detonates = true; break;
+                case "zm_spitter": SetMotion(.94047f, 1.76849f, 15, 36); _spitRelease = 24f / 42f; break;
+                case "zm_alpha": SetMotion(1.29077f, 2.36257f, 15, 36); break;
+                case "zm_specimen": SetMotion(1.77367f, 3.24614f, 21, 48); _spitRelease = 30f / 54f; break;
+                case "zm_orderly": SetMotion(1.64564f, 3.02533f, 18, 42); break;
+                case "zm_crawler": SetMotion(.83606f, 1.17884f, 6, 18); break;
+                case "zm_brood": SetMotion(1.61090f, 2.27137f, 24, 54); _spitRelease = 27f / 48f; break;
+            }
             _scale = Mathf.Max(0.3f, height / 1.8f);
             _seed = Random.value * 10f;
             _graph = PlayableGraph.Create("Zombie " + name);
@@ -119,6 +143,24 @@ namespace Deadfall.Enemies
             Reset();
         }
 
+        private void SetMotion(float walk, float run, int contact, int frames)
+        {
+            _walkStride = walk;
+            _runStride = run;
+            _attackStrike = (float)contact / frames;
+        }
+
+        // Resolve contact before synchronous damage and FX callbacks, even on a skipped render tick.
+        internal void Contact(bool ranged)
+        {
+            Clip clip = ranged ? Clip.Spit : Clip.Attack;
+            if (!_has[(int)clip]) return;
+            for (int i = 0; i < Count; i++) _weight[i] = 0f;
+            _weight[(int)clip] = 1f;
+            _time[(int)clip] = (ranged ? _spitRelease : _attackStrike) * Len(clip);
+            Apply();
+        }
+
         private void OnDestroy()
         {
             if (_graph.IsValid()) _graph.Destroy();
@@ -126,6 +168,9 @@ namespace Deadfall.Enemies
 
         public void Reset()
         {
+            // Unity can invoke Reset when the component is added, before Build.
+            if (!_graph.IsValid()) return;
+            _chargeRecovery = false;
             _speed = 0f;
             _phase = Random.value;
             _deadTime = 0f;
@@ -157,6 +202,7 @@ namespace Deadfall.Enemies
             }
             _wasAlive = alive;
 
+            if (state != EnemyState.AttackRecover) _chargeRecovery = state == EnemyState.Charge;
             float p = Mathf.Clamp01(progress);
             for (int i = 0; i < Count; i++) _target[i] = 0f;
             if (!alive) OneShot(Clip.Death, Mathf.Min(_deadTime, Len(Clip.Death)) / Len(Clip.Death));
@@ -164,13 +210,18 @@ namespace Deadfall.Enemies
             {
                 switch (state)
                 {
-                    case EnemyState.AttackWindup: OneShot(Clip.Attack, AttackStrike * p); break;
-                    case EnemyState.AttackRecover: OneShot(Clip.Attack, AttackStrike + (1f - AttackStrike) * p); break;
-                    case EnemyState.ChargeWindup: OneShot(Clip.Spit, SpitRelease * p); break; // rear back before the charge
-                    case EnemyState.RangedWindup: OneShot(Clip.Spit, SpitRelease * p); break;
-                    case EnemyState.RangedRecover: OneShot(Clip.Spit, SpitRelease + (1f - SpitRelease) * p); break;
+                    case EnemyState.AttackWindup: OneShot(Clip.Attack, _attackStrike * p); break;
+                    case EnemyState.AttackRecover when _chargeRecovery: OneShot(Clip.Hit, p); break;
+                    case EnemyState.AttackRecover: OneShot(Clip.Attack, _attackStrike + (1f - _attackStrike) * p); break;
+                    case EnemyState.ChargeWindup:
+                        if (_has[(int)Clip.Spit]) OneShot(Clip.Spit, _spitRelease * .65f * p);
+                        else OneShot(Clip.Attack, _attackStrike * .55f * p);
+                        break;
+                    case EnemyState.RangedWindup: OneShot(Clip.Spit, _spitRelease * p); break;
+                    case EnemyState.RangedRecover: OneShot(Clip.Spit, _spitRelease + (1f - _spitRelease) * p); break;
                     case EnemyState.Stagger: OneShot(Clip.Hit, p); break;
                     case EnemyState.ExplodeWindup:
+                        if (_detonates) { OneShot(Clip.Attack, p); break; }
                         Clip c = Pick(Clip.Convulse);
                         _target[(int)c] = 1f;
                         _time[(int)c] = Mathf.Repeat(now * (1f + p), Len(c));
@@ -202,8 +253,20 @@ namespace Deadfall.Enemies
             float v = Mathf.Max(_speed, 0.4f * walkV);
             float walkRate = v / walkV / Len(Clip.Walk);
             float runRate = v / runV / Len(Clip.Run);
-            _phase = Mathf.Repeat(_phase + dt * Mathf.Lerp(walkRate, runRate, run), 1f);
+            float rate = Mathf.Lerp(walkRate, runRate, run);
+            if (_walkStride > 0f)
+            {
+                float stride = Mathf.Lerp(_walkStride, _runStride, run) * Mathf.Abs(transform.lossyScale.z);
+                rate = _speed / Mathf.Max(0.1f, stride);
+            }
+            _phase = Mathf.Repeat(_phase + dt * rate, 1f);
 
+            if (charging && _has[(int)Clip.Charge])
+            {
+                _target[(int)Clip.Charge] = 1f;
+                _time[(int)Clip.Charge] = _phase * Len(Clip.Charge);
+                return;
+            }
             _target[(int)Clip.Idle] += 1f - moving;
             _target[(int)Clip.Walk] += moving * (1f - run);
             if (_has[(int)Clip.Run]) _target[(int)Clip.Run] += moving * run;

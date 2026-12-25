@@ -15,10 +15,11 @@ namespace Deadfall.Game
         private PlayerCursorLock _cursor;
 
         public static bool IsOpen => _open != null;
+        internal static bool IsUsing(SupplyCache cache) => _open == cache;
 
         public static void Open(SupplyCache cache)
         {
-            if (cache == null || !UiModal.TryOpen(ModalId)) return;
+            if (cache == null || !cache.CanInteract(null) || !UiModal.TryOpen(ModalId)) return;
             _open = cache;
             PlayerCursorLock cursor = Cursor();
             if (cursor != null) cursor.SetLocked(false);
@@ -28,6 +29,7 @@ namespace Deadfall.Game
         {
             if (_open == null) return;
             _open = null;
+            if (UiModal.Owner != ModalId) return;
             UiModal.Close(ModalId);
             PlayerCursorLock cursor = Cursor();
             if (cursor != null) cursor.SetLocked(true);
@@ -42,12 +44,7 @@ namespace Deadfall.Game
             if (_cursor == null && me != null) _cursor = me.GetComponent<PlayerCursorLock>();
             // Esc relocks the cursor (PlayerCursorLock), which closes the menu; walking away does too.
             bool away = me == null || (me.transform.position - _open.transform.position).sqrMagnitude > 4f * 4f;
-            if ((_cursor != null && _cursor.IsLocked) || away)
-            {
-                _open = null;
-                UiModal.Close(ModalId);
-                if (away && _cursor != null) _cursor.SetLocked(true);
-            }
+            if (UiModal.Owner != ModalId || (_cursor != null && _cursor.IsLocked) || away) Close();
         }
 
         private void OnDisable() => Close();

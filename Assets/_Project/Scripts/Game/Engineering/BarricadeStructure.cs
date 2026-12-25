@@ -13,6 +13,8 @@ namespace Deadfall.Game
         public const float Width = 3f;
         public const float Height = 1.4f;
         private BoxCollider _box;
+        private readonly Transform[] _braces = new Transform[2];
+        private float _age;
 
         public Transform TargetTransform => transform;
         public bool IsTargetable => !Mirror && IsAlive && isActiveAndEnabled;
@@ -25,7 +27,10 @@ namespace Deadfall.Game
             _box = wall.GetComponent<BoxCollider>();
             Part(PrimitiveType.Cube, transform, new Vector3(-Width * 0.35f, Height * 0.5f, -0.3f), new Vector3(0.12f, Height * 1.05f, 0.4f), new Color(0.3f, 0.3f, 0.3f), false);
             Part(PrimitiveType.Cube, transform, new Vector3(Width * 0.35f, Height * 0.5f, -0.3f), new Vector3(0.12f, Height * 1.05f, 0.4f), new Color(0.3f, 0.3f, 0.3f), false);
-            Dress("eng_barricade", transform, Vector3.zero);
+            Transform model = Dress("eng_barricade", transform, Vector3.zero);
+            if (model != null)
+                for (int i = 0; i < _braces.Length; i++) _braces[i] = model.Find("Brace" + i);
+            TickVisual(0f);
             HidePlaceholders();
             var obstacle = gameObject.AddComponent<NavMeshObstacle>();
             obstacle.shape = NavMeshObstacleShape.Box;
@@ -34,6 +39,23 @@ namespace Deadfall.Game
             obstacle.carving = true;
             obstacle.carveOnlyStationary = true;
             if (!Mirror) Blockers.Register(this);
+        }
+
+        protected override void TickVisual(float dt)
+        {
+            if (_age >= 1f) return;
+            _age += dt;
+            for (int i = 0; i < _braces.Length; i++)
+            {
+                Transform brace = _braces[i];
+                if (brace == null) continue;
+                float angle = Mathf.SmoothStep(-12f, 0f, (_age - i * .1f) / .9f);
+                brace.localRotation = Quaternion.Euler(angle, 0f, 0f);
+                // Telescope the strut to keep its foot on the ground as the hinge opens.
+                float a = angle * Mathf.Deg2Rad;
+                float length = (1.061f + .231f * Mathf.Sin(a)) / (1.061f * Mathf.Cos(a));
+                brace.localScale = new Vector3(1f, length, 1f);
+            }
         }
 
         public float DistanceFrom(Vector3 point)

@@ -18,6 +18,8 @@ namespace Deadfall.World
         private struct Theme
         {
             public Color Wall, Panel, Floor, FloorAlt, Light;
+            public Color Band, RoofTint;
+            public Surface Deck, Lane, Cladding, Roof;
             public float LightScale;
             public bool Pipes;
             /// <summary>Service tunnel: brick walls, bare concrete floor and ceiling instead of panels and tiles.</summary>
@@ -269,20 +271,14 @@ namespace Deadfall.World
             public float Width, Height;
         }
 
-        private void DressRoom(Layout layout, BuiltMap map, PlacedRoom room, Transform parent, float ceilingY, Theme th, List<Vector3> lights)
+        private void DressRoom(Layout layout, BuiltMap map, PlacedRoom room, Transform parent, float ceilingY, Theme th, List<Light> lights)
         {
             var trim = new GameObject("Trim").transform;
             trim.SetParent(parent, false);
             var rng = new DeterministicRandom(layout.Seed ^ (ulong)(room.Index * 104729 + 31));
             RoomRole role = room.Template.Role;
 
-            // Floor tiles: one plate per cell, the darker floor below shows as grout.
-            foreach (Cell c in room.Cells())
-            {
-                Color tile = ((c.X + c.Z) & 1) == 0 ? th.Floor : th.FloorAlt;
-                Box(trim, "Tile", new Vector3((c.X + 0.5f) * _cs, 0.01f, (c.Z + 0.5f) * _cs), new Vector3(_cs - 0.08f, 0.02f, _cs - 0.08f), tile,
-                    collider: false, surface: th.Tunnel ? Surface.Concrete : Surface.FloorTile);
-            }
+            LayFloor(layout, room, trim, th);
             if (role == RoomRole.Secret)
             {
                 Batch(trim);
@@ -292,15 +288,19 @@ namespace Deadfall.World
             CollectWalls(layout, room, out List<WallRun> runs, out List<WallRun> fullRuns, out List<WallGap> gaps);
             Color stripe = SectorColor(room.Sector) * 0.85f;
             stripe.a = 1f;
-            Color pilaster = th.Wall * 0.86f;
+            Color pilaster = th.Panel * .91f;
             pilaster.a = 1f;
             foreach (WallRun r in runs)
             {
                 float len = r.B - r.A;
                 if (len < 0.05f) continue;
                 Strip(trim, r, 0f, 0.16f, 0.05f, TrimDark);                 // baseboard
-                Strip(trim, r, 0.16f, 1.1f, 0.025f, th.Panel);              // lower panel
-                Strip(trim, r, 1.2f, 0.1f, 0.04f, stripe);                   // sector guide stripe
+                var panel = Piece(trim, r.Facing, r.Line, (r.A + r.B) * .5f, len, .16f, 1f, .025f, th.Panel);
+                SurfaceArt.Apply(panel, Surface.Kickplate, th.Panel);
+                Strip(trim, r, 1.16f, .13f, .04f, th.Band);
+                Strip(trim, r, 1.34f, .038f, .035f, stripe);
+                if (th.Deck == Surface.Triage)
+                    Strip(trim, r, .91f, .14f, .105f, new Color(.74f, .78f, .71f));
                 if (ceilingY > 3f) Strip(trim, r, ceilingY - 0.3f, 0.3f, 0.14f, TrimDark); // cornice
                 // Pilasters at the cell lines inside the run.
                 int k0 = Mathf.CeilToInt(r.A / _cs + 0.01f), k1 = Mathf.FloorToInt(r.B / _cs - 0.01f);
@@ -309,8 +309,13 @@ namespace Deadfall.World
             }
             foreach (WallGap g in gaps) DressGap(trim, g, room.Sector);
 
-            if (ceilingY > 3f) Beams(trim, room, ceilingY);
-            foreach (Vector3 lp in lights) Fixture(trim, room, lp, ceilingY);
+            if (ceilingY > 3f) Beams(trim, room, ceilingY, pilaster);
+            foreach (Light light in lights)
+            {
+                Fixture(trim, room, light, ceilingY);
+                if (th.Deck != Surface.Service) LightBanks(trim, light, ceilingY, th.Deck == Surface.Triage);
+            }
+            if (th.Deck == Surface.Triage) LooseTile(trim, room, ceilingY);
             if (ceilingY > 3f && (th.Pipes || rng.NextFloat() < 0.4f)) Pipes(trim, room, fullRuns, ceilingY, rng);
             WallClutter(parent, runs, role, rng, room.Index);
             Batch(trim);
@@ -423,11 +428,10 @@ namespace Deadfall.World
         }
 
         /// <summary>Beams across the short side of the room at every cell line.</summary>
-        private void Beams(Transform parent, PlacedRoom room, float ceilingY)
+        private void Beams(Transform parent, PlacedRoom room, float ceilingY, Color beam)
         {
             bool linesOnX = room.Width >= room.Depth2; // beams sit on x = const lines and run along z
             int lines = linesOnX ? room.Width : room.Depth2, across = linesOnX ? room.Depth2 : room.Width;
-            Color beam = new Color(0.24f, 0.245f, 0.26f);
             for (int k = 1; k < lines; k++)
             {
                 int start = -1;
@@ -448,14 +452,15 @@ namespace Deadfall.World
         private static bool In(PlacedRoom room, bool linesOnX, int k, int j) =>
             room.Contains(linesOnX ? new Cell(room.Origin.X + k, room.Origin.Z + j) : new Cell(room.Origin.X + j, room.Origin.Z + k));
 
-        private void Fixture(Transform parent, PlacedRoom room, Vector3 lightPos, float ceilingY)
+        private void Fixture(Transform parent, PlacedRoom room, Light light, float ceilingY)
         {
+            Vector3 lightPos = light.transform.position;
             bool longX = room.Width >= room.Depth2;
             var size = new Vector3(1.4f, 0.14f, 0.5f);
             GameObject box = Box(parent, "Fixture", new Vector3(lightPos.x, ceilingY - 0.07f, lightPos.z), longX ? size : new Vector3(0.5f, 0.14f, 1.4f),
                 new Color(0.85f, 0.86f, 0.84f), collider: false);
             box.transform.SetParent(parent.parent, true); // the model is not readable: keep it out of the batched trim
-            ModelLibrary.Skin(box, "prop_light_fixture", longAlongX: true);
+            MapPropMotion.Attach(ModelLibrary.Skin(box, "prop_light_fixture", longAlongX: true), "prop_light_fixture", light);
         }
 
         /// <summary>Two or three pipes with brackets high along one long wall.</summary>
@@ -471,6 +476,8 @@ namespace Deadfall.World
             float[] diameters = { 0.2f, 0.14f, 0.26f };
             int count = rng.Range(2, 4);
             int first = rng.Range(0, 3);
+            // Keep the three rolls above stable for subsequent prop placement.
+            if (HasServiceRun(room)) return;
             foreach (WallRun r in candidates)
             {
                 if (r.Facing != side) continue;
@@ -513,6 +520,7 @@ namespace Deadfall.World
                 go.transform.position = p;
                 go.transform.rotation = Quaternion.LookRotation(inward, Vector3.up);
                 go.isStatic = true;
+                MapPropMotion.Attach(go, id);
                 if (y < 2.5f) UseWall(room, p); // low enough to clash with a rack or locker
                 placed++;
             }
@@ -535,7 +543,7 @@ namespace Deadfall.World
                     Vector3 p = floor + rot * new Vector3(i * 0.84f, 0f, 0f);
                     GameObject rack = Box(parent, "ServerRack", p + Vector3.up * 1.1f, FurnitureSizes["prop_server_rack"], new Color(0.15f, 0.16f, 0.18f));
                     rack.transform.rotation = rot;
-                    ModelLibrary.Skin(rack, "prop_server_rack");
+                    MapPropMotion.Attach(ModelLibrary.Skin(rack, "prop_server_rack"), "prop_server_rack");
                 }
                 return;
             }
@@ -557,7 +565,7 @@ namespace Deadfall.World
             }
             GameObject box = Box(parent, id.Substring(5), floor + Vector3.up * (size.y * 0.5f), size, new Color(0.4f, 0.4f, 0.42f));
             box.transform.rotation = rot;
-            ModelLibrary.Skin(box, id);
+            MapPropMotion.Attach(ModelLibrary.Skin(box, id), id);
         }
 
         /// <summary>Furniture that stands against a wall instead of out in the room.</summary>

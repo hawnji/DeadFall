@@ -26,6 +26,9 @@ namespace Deadfall.Game
 
         private readonly List<Offer> _stock = new List<Offer>();
         private readonly List<Material> _materials = new List<Material>();
+        private Transform _lid, _leftCatch, _rightCatch, _lift;
+        private Vector3 _liftRest;
+        private float _opening;
 
         public int Id { get; private set; }
         public int Sector { get; private set; }
@@ -45,7 +48,15 @@ namespace Deadfall.Game
             c.Part(new Vector3(0f, 0.55f, -0.41f), new Vector3(0.5f, 0.18f, 0.02f), new Color(0.4f, 0.9f, 0.5f));
             // Blender model (T-58) over the placeholder parts; the parts have no gameplay role beyond looks.
             GameObject model = ModelLibrary.Spawn("supply_cache", root.transform);
-            if (model != null) ModelLibrary.HideExcept(root.transform, model.transform);
+            if (model != null)
+            {
+                ModelLibrary.HideExcept(root.transform, model.transform);
+                c._leftCatch = model.transform.Find("Catch-1");
+                c._rightCatch = model.transform.Find("Catch1");
+                c._lid = model.transform.Find("Lid");
+                c._lift = model.transform.Find("SupplyLift");
+                if (c._lift != null) c._liftRest = c._lift.localPosition;
+            }
             c.RollStock(mapSeed);
             if (RunEconomy.Current != null) RunEconomy.Current.Register(c);
             InteractGlow.Add(root, InteractGlow.Guns);
@@ -71,8 +82,26 @@ namespace Deadfall.Game
         }
 
         public string InteractPrompt(GameObject player) => "Open Supply Cache";
-        public bool CanInteract(GameObject player) => true;
+        public bool CanInteract(GameObject player) => isActiveAndEnabled && !UiModal.Active;
         public void Interact(GameObject player) => SupplyCacheMenu.Open(this);
+
+        private void LateUpdate()
+        {
+            if (_lid == null) return;
+            // Reversing the same timeline stows the tray before closing the lid, even on a quick exit.
+            float t = Mathf.MoveTowards(_opening, SupplyCacheMenu.IsUsing(this) ? 1f : 0f, Time.unscaledDeltaTime / .96f);
+            if (t == _opening) return;
+            _opening = t;
+            if (_leftCatch != null) _leftCatch.localRotation = Quaternion.Euler(Mathf.SmoothStep(0, 149, t / .18f), 0, 0);
+            if (_rightCatch != null) _rightCatch.localRotation = Quaternion.Euler(Mathf.SmoothStep(0, 149, (t - .04f) / .18f), 0, 0);
+            _lid.localRotation = Quaternion.Euler(Mathf.SmoothStep(0, -104, (t - .22f) / .49f), 0, 0);
+            if (_lift != null) _lift.localPosition = _liftRest + Vector3.up * Mathf.SmoothStep(0, .317f, (t - .71f) / .29f);
+        }
+
+        private void OnDisable()
+        {
+            if (SupplyCacheMenu.IsUsing(this)) SupplyCacheMenu.Close();
+        }
 
         private void OnDestroy()
         {

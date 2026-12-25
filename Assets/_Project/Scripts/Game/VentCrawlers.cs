@@ -88,25 +88,14 @@ namespace Deadfall.Game
             if (exit < 0 || !VentRules.ShouldDive(toTarget, toGrate, exitToTarget)) return;
             Vector3 from = Floor(vents[entry].Position), to = Floor(vents[exit].Position);
             float travel = VentRules.TravelSeconds(Vector3.Distance(from, to));
-            if (!e.EnterVent(from, to, travel)) return;
+            var built = map.Map;
+            if (!e.EnterVent(from, to, travel, seconds =>
+            {
+                if (map && map.Map == built) map.AnimateVent(exit, seconds);
+            })) return;
+            map.AnimateVent(entry, 0);
             _cooldown[e] = now + travel + VentRules.CooldownSeconds;
             GameAudio.Play(SfxId.EnemyGrowl, from + Vector3.up * 0.3f, 0.7f, 1.35f);
-            StartCoroutine(Rattle(vents[exit].Grate, travel));
-        }
-
-        /// <summary>The exit grate rattles just before the Creeper climbs out (a tell for alert players).</summary>
-        private System.Collections.IEnumerator Rattle(Transform grate, float delay)
-        {
-            yield return new WaitForSeconds(Mathf.Max(0f, delay - 0.8f));
-            if (grate == null) yield break;
-            GameAudio.Play(SfxId.BarricadeBreak, grate.position + Vector3.up * 0.2f, 0.45f, 1.6f);
-            Vector3 rest = grate.localPosition;
-            for (float t = 0f; t < 0.8f && grate != null; t += Time.deltaTime)
-            {
-                grate.localPosition = rest + new Vector3(Mathf.Sin(t * 70f) * 0.015f, Mathf.Abs(Mathf.Sin(t * 45f)) * 0.03f, 0f);
-                yield return null;
-            }
-            if (grate != null) grate.localPosition = rest;
         }
 
         private static Vector3 Floor(Vector3 p) => NavMesh.SamplePosition(p, out NavMeshHit hit, 1.5f, NavMesh.AllAreas) ? hit.position : p;

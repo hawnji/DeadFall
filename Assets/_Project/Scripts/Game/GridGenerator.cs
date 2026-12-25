@@ -13,6 +13,7 @@ namespace Deadfall.Game
         private Material _lamp;
         private Transform _fan;
         private Light _glow;
+        private Deadfall.World.MapPropMotion _motion;
 
         public int Index { get; private set; }
         public bool Online { get; private set; } = true;
@@ -41,6 +42,14 @@ namespace Deadfall.Game
             g._glow.type = LightType.Point;
             g._glow.range = 4f;
             g._glow.intensity = 0.8f;
+            GameObject model = ModelLibrary.Spawn("prop_generator", root.transform);
+            if (model != null)
+            {
+                model.transform.localPosition = Vector3.up * .9f;
+                model.transform.localScale = new Vector3(1.8f, 1.8f, 1.4f);
+                ModelLibrary.HideExcept(root.transform, model.transform);
+                g._motion = Deadfall.World.MapPropMotion.Attach(model, "prop_generator");
+            }
             g.Apply();
             InteractGlow.AddRainbow(root, () => !g.Online);
             return g;
@@ -70,12 +79,13 @@ namespace Deadfall.Game
         {
             Color c = Online ? new Color(0.3f, 1f, 0.35f) : Restarting ? Color.Lerp(Color.red, Color.yellow, Progress01) : Color.red;
             RuntimeMaterials.SetColor(_lamp, c);
+            _motion?.SetGenerator(Online, Restarting, Progress01);
             if (_glow != null) _glow.color = c;
         }
 
         private void Update()
         {
-            if (Online && _fan != null) _fan.localRotation = Quaternion.Euler(Time.time * 720f % 360f, 0f, 0f);
+            if (_motion == null && Online && _fan != null) _fan.localRotation = Quaternion.Euler(Time.time * 720f % 360f, 0f, 0f);
             if (!Online && !Restarting && _glow != null) _glow.intensity = Mathf.Repeat(Time.time, 1f) < 0.5f ? 1.2f : 0.2f; // blinking fault
             else if (_glow != null) _glow.intensity = 0.8f;
         }

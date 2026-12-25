@@ -23,7 +23,7 @@ namespace Deadfall.World
         public const float OpeningWidth = 2.2f;
         public const float OpeningHeight = 2.5f;
 
-        private readonly GameObject[] _boards = new GameObject[MaxBoards];
+        internal PassageKit.BoardRig Visual;
         private NavMeshObstacle _obstacle;
         private float _health = MaxBoards * HealthPerBoard;
         private Vector3 _along;
@@ -51,7 +51,7 @@ namespace Deadfall.World
 
         /// <param name="edge">Floor centre of the wall edge the opening is in.</param>
         /// <param name="outward">Unit vector from the room into the closet.</param>
-        public static BreachBarricade Create(int index, int room, Vector3 edge, Vector3 outward, Material wood, Material frame, Transform parent)
+        public static BreachBarricade Create(int index, int room, Vector3 edge, Vector3 outward, Transform parent)
         {
             var root = new GameObject($"Breach #{index}");
             root.transform.SetParent(parent, false);
@@ -63,17 +63,6 @@ namespace Deadfall.World
             b._along = root.transform.right;
             b.ClosetSide = edge + outward * 1.2f;
 
-            // Frame posts and header, room side.
-            Part(root.transform, new Vector3(-OpeningWidth * 0.5f - 0.08f, OpeningHeight * 0.5f, -0.12f), new Vector3(0.16f, OpeningHeight, 0.16f), frame);
-            Part(root.transform, new Vector3(OpeningWidth * 0.5f + 0.08f, OpeningHeight * 0.5f, -0.12f), new Vector3(0.16f, OpeningHeight, 0.16f), frame);
-            // Boards across the opening, bottom to top, slightly tilted for the boarded-up look.
-            for (int i = 0; i < MaxBoards; i++)
-            {
-                float y = 0.35f + i * (OpeningHeight - 0.6f) / (MaxBoards - 1);
-                GameObject board = Part(root.transform, new Vector3(0f, y, -0.05f), new Vector3(OpeningWidth + 0.25f, 0.22f, 0.07f), wood);
-                board.transform.localRotation = Quaternion.Euler(0f, 0f, (i % 2 == 0 ? 1f : -1f) * (4f + i * 1.3f));
-                b._boards[i] = board;
-            }
             // Interaction volume on the room side (trigger: no blocking, bullets ignore triggers).
             var use = new GameObject("Use");
             use.transform.SetParent(root.transform, false);
@@ -98,17 +87,6 @@ namespace Deadfall.World
             Blockers.Register(b);
             NearbyInteractables.Register(b);
             return b;
-        }
-
-        private static GameObject Part(Transform parent, Vector3 local, Vector3 size, Material m)
-        {
-            GameObject go = GameObject.CreatePrimitive(PrimitiveType.Cube);
-            go.transform.SetParent(parent, false);
-            go.transform.localPosition = local;
-            go.transform.localScale = size;
-            UnityEngine.Object.Destroy(go.GetComponent<Collider>());
-            go.GetComponent<Renderer>().sharedMaterial = m;
-            return go;
         }
 
         private void OnDestroy()
@@ -173,22 +151,27 @@ namespace Deadfall.World
             if (boards != Boards)
             {
                 SetBoards(boards);
-                GameAudio.Play(SfxId.BarricadeBreak, transform.position);
                 BrokenBoard?.Invoke(this);
             }
             return applied;
         }
 
         /// <summary>Sets the board count (repairs, run reset, and clients mirroring the host).</summary>
-        public void SetBoards(int boards)
+        public void SetBoards(int boards, bool animate = true)
         {
             boards = Mathf.Clamp(boards, 0, MaxBoards);
-            if (boards < Boards) _lastHitAt = Time.time; // clients learn about attacks from lost boards
+            if (boards != Boards || !animate) Visual?.Change(Boards, boards, animate);
+            if (!animate || boards < Boards) StopAllCoroutines();
+            if (!animate) _lastHitAt = -100f;
+            if (animate && boards < Boards)
+            {
+                _lastHitAt = Time.time;
+                GameAudio.Play(SfxId.BarricadeBreak, transform.position);
+            }
             Boards = boards;
             _health = Mathf.Max(Mathf.Min(_health, boards * HealthPerBoard), (boards - 1) * HealthPerBoard + 0.01f);
             if (boards == 0) _health = 0f;
             if (boards == MaxBoards) _health = MaxBoards * HealthPerBoard;
-            for (int i = 0; i < MaxBoards; i++) if (_boards[i] != null) _boards[i].SetActive(i < boards);
             if (_obstacle != null) _obstacle.enabled = boards > 0;
         }
 
@@ -204,7 +187,7 @@ namespace Deadfall.World
 
         /// <summary>Hits played for each board put back.</summary>
         public const int NailHits = 3;
-        private const float NailGapSeconds = 0.21f;
+        internal const float NailGapSeconds = 0.21f;
 
         /// <summary>Hammers the board in: the nail sound three times. Every peer calls this on a repair.</summary>
         public void PlayNailing()
@@ -214,11 +197,12 @@ namespace Deadfall.World
 
         private IEnumerator Nailing()
         {
-            var wait = new WaitForSeconds(NailGapSeconds);
+            double start = Time.timeAsDouble;
             for (int i = 0; i < NailHits; i++)
             {
+                // Use the same absolute offsets as the pins, even at low frame rates.
+                while (Time.timeAsDouble - start < i * NailGapSeconds) yield return null;
                 GameAudio.Play(SfxId.NailBoard, transform.position);
-                if (i < NailHits - 1) yield return wait;
             }
         }
 

@@ -47,6 +47,7 @@ namespace Deadfall.Game
         {
             if (dark == IsDark) return;
             IsDark = dark;
+            Deadfall.World.MapPropMotion.Blackout = dark;
             if (_instance != null) _instance.Apply(dark);
         }
 

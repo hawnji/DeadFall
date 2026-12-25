@@ -38,9 +38,52 @@ namespace Deadfall.DebugTools
         private bool _skinned;
         private Transform _chest, _neck, _weaponMount;
         private Quaternion _restChest, _restNeck, _cChest, _cNeck, _mountRest;
-        /// <summary>The skinned model's arms hold the weapon at low ready: turned this far left of the aim and angled
-        /// this far down (import_generated.HOLD_YAW / HOLD_PITCH).</summary>
-        private const float HoldYaw = 30f, HoldPitch = 35f;
+        // Bind pose in Tools/Blender/soldier.py rig().
+        private const float HoldYaw = 22f, HoldPitch = 25f, StockLength = 0.292f;
+        private ArmGrip _leftGrip, _rightGrip;
+        private Transform _footL, _footR;
+        private Quaternion _restFootL, _restFootR, _cFootL, _cFootR;
+        private Vector3 _stockRest;
+
+        // Bind both wrists relative to the weapon, then solve each elbow with an outward pole.
+        private sealed class ArmGrip
+        {
+            private readonly Transform _upper, _lower, _hand;
+            private readonly Vector3 _wrist, _pole;
+            private readonly Quaternion _rotation, _upperRest, _lowerRest;
+            private readonly float _a, _b;
+
+            public ArmGrip(Transform body, string side, float sign, Vector3 origin, Quaternion rotation)
+            {
+                _upper = FindChild(body, "UpperArm." + side);
+                _lower = FindChild(body, "LowerArm." + side);
+                _hand = FindChild(body, "Hand." + side);
+                if (_upper == null || _lower == null || _hand == null) return;
+                _upperRest = _upper.localRotation;
+                _lowerRest = _lower.localRotation;
+                _wrist = Quaternion.Inverse(rotation) * (_hand.position - origin);
+                _rotation = Quaternion.Inverse(rotation) * _hand.rotation;
+                _a = Vector3.Distance(_upper.position, _lower.position);
+                _b = Vector3.Distance(_lower.position, _hand.position);
+                _pole = new Vector3(sign * 0.75f, -1f, -0.35f);
+            }
+
+            public void Solve(Transform gun, Quaternion facing)
+            {
+                if (_a <= 0f || _b <= 0f) return;
+                _upper.localRotation = _upperRest;
+                _lower.localRotation = _lowerRest;
+                Vector3 reach = gun.TransformPoint(_wrist) - _upper.position;
+                Vector3 axis = reach.normalized;
+                float d = Mathf.Clamp(reach.magnitude, Mathf.Abs(_a - _b) + 0.001f, _a + _b - 0.001f);
+                float along = (d * d + _a * _a - _b * _b) / (2f * d);
+                Vector3 bend = Vector3.ProjectOnPlane(facing * _pole, axis).normalized;
+                Vector3 elbow = axis * along + bend * Mathf.Sqrt(Mathf.Max(0f, _a * _a - along * along));
+                _upper.rotation = Quaternion.FromToRotation(_lower.position - _upper.position, elbow) * _upper.rotation;
+                _lower.rotation = Quaternion.FromToRotation(_hand.position - _lower.position, axis * d - elbow) * _lower.rotation;
+                _hand.rotation = gun.rotation * _rotation;
+            }
+        }
         // Per part: rest local rotation and the turn from character axes into the part's parent axes (FBX import can
         // give rig children their own axes), so poses below are written as plain pitch/yaw/roll on the character.
         private Quaternion _restThighL, _restThighR, _restShinL, _restShinR, _restTorso, _restArms;
@@ -283,6 +326,10 @@ namespace Deadfall.DebugTools
             _chest = FindChild(body, "Chest");
             _neck = FindChild(body, "Neck");
             _weaponMount = FindChild(body, "WeaponMount");
+            _footL = FindChild(body, "Foot.L");
+            _footR = FindChild(body, "Foot.R");
+            Bind(_footL, transform, out _restFootL, out _cFootL);
+            Bind(_footR, transform, out _restFootR, out _cFootR);
             Bind(_thighL, transform, out _restThighL, out _cThighL);
             Bind(_thighR, transform, out _restThighR, out _cThighR);
             Bind(_shinL, transform, out _restShinL, out _cShinL);
@@ -292,6 +339,14 @@ namespace Deadfall.DebugTools
             Bind(_neck, transform, out _restNeck, out _cNeck);
             Transform holder = _weaponMount != null ? _weaponMount : _chest;
             _mountRest = holder != null ? Quaternion.Inverse(holder.rotation) * transform.rotation : Quaternion.identity;
+            if (_weaponMount != null)
+            {
+                Quaternion gun = transform.rotation * Quaternion.Euler(HoldPitch, -HoldYaw, 0f);
+                Vector3 origin = _weaponMount.position;
+                _stockRest = body.InverseTransformPoint(origin - gun * Vector3.forward * StockLength);
+                _leftGrip = new ArmGrip(body, "L", -1f, origin, gun);
+                _rightGrip = new ArmGrip(body, "R", 1f, origin, gun);
+            }
             // Bones move the mesh well outside its import bounds when crouched or lying down.
             foreach (SkinnedMeshRenderer smr in body.GetComponentsInChildren<SkinnedMeshRenderer>(true)) smr.updateWhenOffscreen = true;
         }
@@ -383,13 +438,14 @@ namespace Deadfall.DebugTools
             _crouchPose = Mathf.Clamp01((StandEye - _eyeHeight) / (StandEye - CrouchEye));
 
             // Gait: one full stride per ~1.5 m walking, longer strides running.
-            float stride = Mathf.Lerp(1.4f, 2.1f, _sprintPose);
+            float stride = _skinned ? Mathf.Lerp(Mathf.Lerp(2.12f, 2.7f, _sprintPose), 1.2f, _crouchPose)
+                                    : Mathf.Lerp(1.4f, 2.1f, _sprintPose);
             _gait += (forward < -0.2f ? -1f : 1f) * speed / stride * Mathf.PI * 2f * dt * (1f - _airPose);
             float move = Mathf.Clamp01(speed / 2f) * (1f - _airPose);
             float swing = Mathf.Lerp(26f, 46f, _sprintPose) * move * Mathf.Lerp(1f, 0.6f, _crouchPose);
             float knee = Mathf.Lerp(30f, 70f, _sprintPose) * move;
             float sl = Mathf.Sin(_gait), sr = Mathf.Sin(_gait + Mathf.PI);
-            // Negative pitch swings a leg forward; the knee bends while that leg comes through.
+            // Simple swing for the older segmented player. The skinned rig also controls the ankles.
             float thighL = -swing * sl, thighR = -swing * sr;
             float shinL = knee * Mathf.Max(0f, Mathf.Cos(_gait)) + 4f * move;
             float shinR = knee * Mathf.Max(0f, Mathf.Cos(_gait + Mathf.PI)) + 4f * move;
@@ -398,28 +454,57 @@ namespace Deadfall.DebugTools
             thighR = Mathf.Lerp(thighR, -20f, _airPose) - 70f * _crouchPose;
             shinL = Mathf.Lerp(shinL, 75f, _airPose) + 105f * _crouchPose;
             shinR = Mathf.Lerp(shinR, 45f, _airPose) + 105f * _crouchPose;
+            float bob = Mathf.Abs(Mathf.Cos(_gait)) * 0.035f * move;
+            if (_skinned && _footL != null && _footR != null)
+            {
+                // Solve ankle contact through the crouch transition, including the boot pitch.
+                float step = Mathf.Repeat(_gait / (2f * Mathf.PI), 1f);
+                bob = -move * (1f - _crouchPose) * (0.108f + 0.045f * _sprintPose
+                    + 0.028f * Mathf.Sin(2f * _gait));
+                float drop = 0.4f * _crouchPose - bob;
+                float travel = stride * move;
+                LegPose(step, travel, drop, out thighL, out shinL, out float footL);
+                LegPose(Mathf.Repeat(step + 0.5f, 1f), travel, drop, out thighR, out shinR, out float footR);
+                thighL = Mathf.Lerp(thighL, -40f, _airPose);
+                thighR = Mathf.Lerp(thighR, -20f, _airPose);
+                shinL = Mathf.Lerp(shinL, 75f, _airPose);
+                shinR = Mathf.Lerp(shinR, 45f, _airPose);
+                Pose(_footL, _restFootL, _cFootL, footL, 0f, 0f);
+                Pose(_footR, _restFootR, _cFootR, footR, 0f, 0f);
+            }
             Pose(_thighL, _restThighL, _cThighL, thighL, 0f, 0f);
             Pose(_thighR, _restThighR, _cThighR, thighR, 0f, 0f);
             Pose(_shinL, _restShinL, _cShinL, shinL, 0f, 0f);
             Pose(_shinR, _restShinR, _cShinR, shinR, 0f, 0f);
 
             // Body: bob with each step, lean into a run, drop into the crouch.
-            float bob = Mathf.Abs(Mathf.Cos(_gait)) * 0.035f * move;
             _bodyModel.localScale = Vector3.one;
             _bodyModel.localPosition = new Vector3(0f, bob - 0.4f * _crouchPose, 0f);
             float twist = Mathf.Sin(_gait) * 6f * move * (1f - _aimPose);
             float lean = 10f * _sprintPose + 4f * move + 35f * _crouchPose - 6f * _airPose;
             if (_torso != null) Pose(_torso, _restTorso, _cTorso, lean, twist, 0f);
 
-            // Skinned model: the chest takes the rest of the aim pitch (the weapon and arms hang from it); sprinting
-            // drops the weapon across the body and the neck keeps the head on the aim.
+            // Split the look between neck and spine. Rotate the rifle about the shoulder.
             if (_skinned && _chest != null)
             {
-                // Aiming raises the weapon out of the low ready: the chest turns right and back by the hold angles so
-                // it points down the aim.
-                float sprintDrop = 25f * _sprintPose - HoldPitch * _aimPose, turn = -30f * _sprintPose + HoldYaw * _aimPose;
-                Pose(_chest, _restChest, _cChest, _pitch - lean + sprintDrop, -twist + turn, 0f);
-                Pose(_neck, _restNeck, _cNeck, -sprintDrop, -turn, 0f);
+                float bend = _pitch * 0.55f;
+                Pose(_chest, _restChest, _cChest, bend - lean * 0.65f, -twist * 0.6f, 0f);
+                Pose(_neck, _restNeck, _cNeck, _pitch - bend - lean * 0.35f + 5f * _aimPose, -twist * 0.4f, 8f * _aimPose);
+                if (_weaponModel != null && _leftGrip != null)
+                {
+                    Transform gun = _weaponModel.transform;
+                    Quaternion facing = _bodyModel.rotation;
+                    Quaternion angle = Quaternion.Euler(HoldPitch * (1f - _aimPose) + 14f * _sprintPose,
+                        -HoldYaw * (1f - _aimPose) - 13f * _sprintPose, -9f * _sprintPose);
+                    Vector3 stock = Vector3.Lerp(_stockRest, new Vector3(0.088f, 1.513f, 0.061f), _aimPose);
+                    stock.z += 0.105f * _crouchPose;
+                    Vector3 pivot = new Vector3(0f, 1.35f, 0.02f);
+                    Quaternion look = Quaternion.Euler(_pitch, twist * 0.4f, 0f);
+                    gun.rotation = facing * look * angle;
+                    gun.position = _bodyModel.TransformPoint(pivot + look * (stock - pivot)) + gun.forward * StockLength;
+                    _leftGrip.Solve(gun, facing);
+                    _rightGrip.Solve(gun, facing);
+                }
             }
 
             // Arms (with the weapon): shouldered toward the eye line when aiming, lowered and angled across the chest
@@ -432,6 +517,21 @@ namespace Deadfall.DebugTools
                 _arms.localPosition = _armsRest + _cArms * (aimShift + sprintShift + sway);
                 Pose(_arms, _restArms, _cArms, 30f * _sprintPose, -40f * _sprintPose, 15f * _sprintPose);
             }
+        }
+
+        private void LegPose(float phase, float stride, float drop, out float thigh, out float shin, out float foot)
+        {
+            // player_body bind pose in the sagittal plane: 36 cm down, 8 cm back to the knee.
+            float duty = Mathf.Lerp(0.36f, 0.31f, _sprintPose) + 0.16f * _crouchPose;
+            float swing = Mathf.Clamp01((phase - duty) / (1f - duty));
+            float lift = Mathf.Sin(swing * Mathf.PI);
+            lift *= lift * Mathf.Clamp01(stride / 2f);
+            float z = stride * (0.5f * duty - phase + Mathf.SmoothStep(0f, 1f, swing)) - 0.025f;
+            float y = 0.72f - drop - lift * 0.16f;
+            float half = Mathf.Acos(Mathf.Clamp01(Mathf.Sqrt(z * z + y * y) / 0.736f)) * Mathf.Rad2Deg;
+            thigh = -(Mathf.Atan2(z, y) * Mathf.Rad2Deg + half + 12f);
+            shin = 2f * half + 21f;
+            foot = -thigh - shin + lift * 22f;
         }
 
         private void OnGUI()

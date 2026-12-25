@@ -39,6 +39,7 @@ namespace Deadfall.Core
         {
             Prefabs.Clear();
             Materials.Clear();
+            Transparent.Clear();
             Glows.Clear();
             Textured.Clear();
             Enabled = true;
@@ -67,7 +68,7 @@ namespace Deadfall.Core
             {
                 r.GetSharedMaterials(Scratch);
                 var mats = new Material[Scratch.Count];
-                for (int i = 0; i < mats.Length; i++) mats[i] = MaterialFor(Scratch[i] != null ? Scratch[i].name : string.Empty, tint);
+                for (int i = 0; i < mats.Length; i++) mats[i] = MaterialFor(id, Scratch[i] != null ? Scratch[i].name : string.Empty, tint);
                 r.sharedMaterials = mats;
             }
             return go;
@@ -153,8 +154,36 @@ namespace Deadfall.Core
             return m;
         }
 
-        private static Material MaterialFor(string name, Func<string, Color?> tint)
+        private static readonly Dictionary<string, Material> Transparent = new Dictionary<string, Material>();
+        private static Material MaterialFor(string id, string name, Func<string, Color?> tint)
         {
+            bool lens = (id == "att_holo" && Clean(name) == "C_73B3DA")
+                || (id == "obj_console" && Clean(name) == "Glass_D9F4FF");
+            string slot = Clean(name);
+            bool smoke = (id == "weapon_kestrel_pdw" || id == "att_kestrel_extended" || id == "att_ext_mag_top") && slot == "C_425663";
+            if (lens || smoke || slot == "Glass_9ED4CC" || slot == "Frost_96C2C4" || slot == "Fluid_81BD2F")
+            {
+                if (Transparent.TryGetValue(slot, out var existing) && existing != null) return existing;
+                Color color = slot switch
+                {
+                    "Glass_9ED4CC" => new Color(.62f, .83f, .8f, .1f),
+                    "Frost_96C2C4" => new Color(.59f, .76f, .77f, .52f),
+                    "Fluid_81BD2F" => new Color(.51f, .74f, .18f, .2f),
+                    _ => lens ? new Color(.12f,.42f,.65f,.135f) : new Color(.14f, .21f, .25f, .46f)
+                };
+                var cover = RuntimeMaterials.CreateLit(color);
+                cover.name = "Model " + slot;
+                cover.SetOverrideTag("RenderType", "Transparent");
+                cover.SetFloat("_Surface", 1);
+                cover.SetFloat("_SrcBlend", (float)UnityEngine.Rendering.BlendMode.SrcAlpha);
+                cover.SetFloat("_DstBlend", (float)UnityEngine.Rendering.BlendMode.OneMinusSrcAlpha);
+                cover.SetFloat("_ZWrite", 0);
+                cover.EnableKeyword("_SURFACE_TYPE_TRANSPARENT");
+                cover.EnableKeyword("_ALPHABLEND_ON");
+                cover.renderQueue = (int)UnityEngine.Rendering.RenderQueue.Transparent;
+                Transparent[slot] = cover;
+                return cover;
+            }
             string set = TextureSetFor(name);
             if (set != null) return TexturedMaterial(set);
             Color32 key = ColorForName(name, tint);

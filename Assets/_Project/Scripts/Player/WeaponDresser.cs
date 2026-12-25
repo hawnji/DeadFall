@@ -31,15 +31,15 @@ namespace Deadfall.Player
             switch (def != null ? def.ContentId : null)
             {
                 case "weapon.halberd_ar": return M(-0.005f, 0.40f, -0.07f, 0.16f, 0.024f, "att_ext_mag_curved", 1f, "att_fast_mag", 1f);
-                case "weapon.breacher_12": return M(-0.035f, 0.70f, 0f, 0f, 0.03f, null, 1f, null, 1f);
-                case "weapon.ranger_9": return M(-0.022f, 0.165f, -0.12f, 0.009f, 0.018f, "att_ext_mag_stick", 0.6f, null, 1f);
-                case "weapon.wasp_smg": return M(-0.028f, 0.26f, -0.04f, 0.1625f, 0.022f, "att_ext_mag_stick", 1f, "att_fast_mag", 0.9f);
-                case "weapon.anvil_lmg": return M(-0.03f, 0.62f, -0.06f, 0.28f, 0.034f, "att_ext_drum", 1.1f, null, 1f);
-                case "weapon.mule_launcher": return M(-0.015f, 0.42f, 0f, 0f, 0.08f, null, 1f, null, 1f);
-                case "weapon.vesper_dmr": return M(-0.028f, 0.45f, -0.042f, 0.205f, 0.017f, "att_ext_mag_stick", 1f, "att_fast_mag", 0.85f);
-                case "weapon.bulldog_44": return M(-0.008f, 0.17f, 0f, 0f, 0.02f, null, 1f, null, 1f);
-                case "weapon.hailstorm": return M(-0.05f, 0.5f, -0.05f, 0.25f, 0.024f, "att_ext_drum", 1f, null, 1f);
-                case "weapon.kestrel_pdw": return M(-0.04f, 0.32f, 0.05f, 0.06f, 0.018f, "att_ext_mag_top", 1f, null, 1f);
+                case "weapon.breacher_12": return M(-.0415f, .653f, .002f, .061f, .032f, null, 1f, "att_breacher_caddy", 1f);
+                case "weapon.ranger_9": return M(-.022f, .158f, -.13f, .022f, .018f, "att_ranger_extended", 1f, "att_ranger_pull", 1f);
+                case "weapon.wasp_smg": return M(-.017f, .347f, -.068f, .161f, .023f, "att_ext_mag_stick", 1f, "att_fast_mag", 0.9f);
+                case "weapon.anvil_lmg": return M(-.026f, .527f, -.057f, .251f, .034f, "att_ext_drum", 1.1f, "att_anvil_pull", 1f);
+                case "weapon.mule_launcher": return M(-.0315f, .475f, 0f, 0f, .08f, null, 1f, null, 1f);
+                case "weapon.vesper_dmr": return M(-.026f, .464f, -.044f, .184f, .026f, "att_ext_mag_stick", 1f, "att_fast_mag", .85f);
+                case "weapon.bulldog_44": return M(-.0075f, .201f, .012f, .044f, .03f, null, 1f, "att_bulldog_latch", 1f);
+                case "weapon.hailstorm": return M(-.034f, .3f, -.032f, -.105f, .036f, "att_ext_drum", 1f, "att_hailstorm_pull", 1f);
+                case "weapon.kestrel_pdw": return M(-.035f, .257f, .049f, .068f, .021f, "att_ext_mag_top", 1f, null, 1f);
                 default: return M(boreY - 0.035f, muzzleZ * 0.6f, -0.045f, 0.16f, 0.02f, null, 1f, null, 1f);
             }
         }
@@ -48,7 +48,7 @@ namespace Deadfall.Player
             new Mounts { Under = new Vector2(uy, uz), MagWell = new Vector2(my, mz), Bore = bore, ExtMag = ext, ExtScale = extScale, FastMag = fast, FastScale = fastScale };
 
         private static readonly Color Dark = new Color(0.09f, 0.09f, 0.1f), Metal = new Color(0.25f, 0.26f, 0.28f);
-        private static readonly Color RedDot = new Color(1f, 0.15f, 0.1f), HoloGreen = new Color(0.3f, 1f, 0.45f);
+        private static readonly Color RedDot = new Color(1f, .012f, .006f), HoloGreen = new Color(.016f, .95f, .065f);
 
         /// <summary>
         /// Fits <paramref name="mods"/>' attachments under <paramref name="root"/> (weapon model space). <paramref name="muzzle"/>
@@ -64,6 +64,8 @@ namespace Deadfall.Player
             AttachmentDef optic = WeaponSights.Optic(def, mods);
             if (optic != null)
             {
+                // Both sights and their clamps share a single removable mesh.
+                HideOwn(root, "Irons");
                 float rail = sight.RailY, z = sight.RailZ, line = rail + WeaponSights.OpticLift(optic);
                 switch (optic.Id)
                 {
@@ -74,14 +76,14 @@ namespace Deadfall.Player
                             Part(root, "RedDotTop", new Vector3(0.034f, 0.006f, 0.042f), new Vector3(0f, line + 0.018f, z), Dark, layer);
                         }
                         // The reticle: a glowing dot on the sight line, in the open window.
-                        Glow(root, "RedDot", new Vector3(0.0035f, 0.0035f, 0.001f), new Vector3(0f, line, z + 0.012f), RedDot, layer);
+                        Glow(root, "RedDot", new Vector3(0.0026f, 0.0026f, 0.001f), new Vector3(0f, line, z + 0.012f), RedDot, layer);
                         break;
                     case "att.holo_scope":
                         if (Spawn("att_holo", root, new Vector3(0f, rail, z), 1f, layer) == null)
                             Part(root, "HoloBase", new Vector3(0.034f, 0.012f, 0.07f), new Vector3(0f, rail + 0.016f, z), Dark, layer);
                         // The reticle: a centre dot inside a broken ring of four short bars.
                         float rz = z + 0.03f;
-                        Glow(root, "HoloDot", new Vector3(0.0025f, 0.0025f, 0.001f), new Vector3(0f, line, rz), HoloGreen, layer);
+                        Glow(root, "HoloDot", new Vector3(0.0018f, 0.0018f, 0.001f), new Vector3(0f, line, rz), HoloGreen, layer);
                         Glow(root, "HoloRingT", new Vector3(0.006f, 0.0012f, 0.001f), new Vector3(0f, line + 0.008f, rz), HoloGreen, layer);
                         Glow(root, "HoloRingB", new Vector3(0.006f, 0.0012f, 0.001f), new Vector3(0f, line - 0.008f, rz), HoloGreen, layer);
                         Glow(root, "HoloRingL", new Vector3(0.0012f, 0.006f, 0.001f), new Vector3(-0.008f, line, rz), HoloGreen, layer);
@@ -99,27 +101,28 @@ namespace Deadfall.Player
             {
                 float bore = Mathf.Max(0.8f, mt.Bore / 0.019f);
                 Vector3 under = new Vector3(0f, mt.Under.x, mt.Under.y);
-                Vector3 well = new Vector3(0f, mt.MagWell.x, mt.MagWell.y);
+                Vector3 well = new Vector3(def.ContentId == "weapon.breacher_12" ? .031f : 0f, mt.MagWell.x, mt.MagWell.y);
                 switch (a.Id)
                 {
                     case "att.compensator":
+                        extend = 0.05f * bore;
                         if (Spawn("att_compensator", root, muzzle, bore, layer) == null)
-                            Part(root, "Compensator", new Vector3(0.026f, 0.026f, 0.06f), muzzle + new Vector3(0f, 0f, 0.03f), Dark, layer);
-                        extend = 0.07f * bore;
+                            Part(root, "Compensator", new Vector3(.026f, .026f, extend), muzzle + Vector3.forward * (extend * .5f), Dark, layer);
                         break;
                     case "att.long_barrel":
+                        extend = 0.12f * bore;
                         if (Spawn("att_long_barrel", root, muzzle, bore, layer) == null)
-                            Part(root, "LongBarrel", new Vector3(0.02f, 0.02f, 0.16f), muzzle + new Vector3(0f, 0f, 0.08f), Metal, layer);
-                        extend = 0.165f * bore;
+                            Part(root, "LongBarrel", new Vector3(.02f, .02f, extend), muzzle + Vector3.forward * (extend * .5f), Metal, layer);
                         break;
                     case "att.foregrip":
                         if (Spawn("att_foregrip", root, under, 1f, layer) == null)
                             Part(root, "Foregrip", new Vector3(0.024f, 0.075f, 0.028f), under + new Vector3(0f, -0.045f, 0f), Dark, layer);
                         break;
                     case "att.laser":
-                        if (Spawn("att_laser", root, under, 1f, layer) == null)
+                        float moduleScale = def.ContentId == "weapon.ranger_9" ? .72f : 1f;
+                        if (Spawn("att_laser", root, under, moduleScale, layer) == null)
                             Part(root, "Laser", new Vector3(0.026f, 0.026f, 0.06f), under + new Vector3(0f, -0.02f, 0f), Dark, layer);
-                        Glow(root, "LaserEmitter", new Vector3(0.008f, 0.008f, 0.002f), under + new Vector3(-0.006f, -0.016f, 0.037f), RedDot, layer);
+                        Glow(root, "LaserEmitter", new Vector3(0.004f, 0.004f, 0.001f), under + new Vector3(-.01f, -.018f, .0402f) * moduleScale, RedDot, layer);
                         break;
                     case "att.extended_mag":
                         if (mt.ExtMag != null && Spawn(mt.ExtMag, root, well, mt.ExtScale, layer) != null) HideOwn(root, "Mag");
@@ -129,7 +132,11 @@ namespace Deadfall.Player
                         break;
                     case "att.light_stock":
                     case "att.heavy_stock":
-                        if (Spawn(a.Id == "att.light_stock" ? "att_light_stock" : "att_heavy_stock", root, Vector3.zero, 1f, layer) != null) HideOwn(root, "Stock");
+                        Vector3 stock = (def.ContentId == "weapon.breacher_12" || def.ContentId == "weapon.wasp_smg")
+                            ? new Vector3(0f, a.Id == "att.heavy_stock" ? -.025f : 0f, 0f) : Vector3.zero;
+                        bool bullpup = def.ContentId == "weapon.hailstorm";
+                        if (bullpup) stock = new Vector3(0f, .021f, -.199f);
+                        if (Spawn(a.Id == "att.light_stock" ? "att_light_stock" : "att_heavy_stock", root, stock, bullpup ? .57f : 1f, layer) != null) HideOwn(root, "Stock");
                         break;
                 }
             }
@@ -190,7 +197,7 @@ namespace Deadfall.Player
 
         private static void Glow(Transform root, string partName, Vector3 size, Vector3 at, Color color, int layer)
         {
-            GameObject part = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            GameObject part = GameObject.CreatePrimitive(partName.Contains("Dot") || partName == "LaserEmitter" ? PrimitiveType.Sphere : PrimitiveType.Cube);
             part.name = partName;
             Object.Destroy(part.GetComponent<Collider>());
             part.transform.SetParent(root, false);

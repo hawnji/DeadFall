@@ -28,6 +28,8 @@ namespace Deadfall.Game
         private static FacilityId _tab;
         private static bool _open;
         private static Vector3 _openedAt;
+        private static FobTerminal _terminal;
+        internal static bool IsUsing(FobTerminal terminal) => _open && _terminal == terminal;
 
         private Vector2 _scroll;
         private string _seedText = "0";
@@ -41,12 +43,18 @@ namespace Deadfall.Game
         private void OnDestroy() { if (_instance == this) _instance = null; }
         private void OnDisable() => Close();
 
-        public static void Open(FobTerminal terminal) => Open(terminal != null ? terminal.Facility : FacilityId.CommandCenter, terminal != null ? terminal.transform.position : Vector3.zero);
+        public static void Open(FobTerminal terminal)
+        {
+            if (terminal != null && !terminal.CanInteract(null)) return;
+            Open(terminal != null ? terminal.Facility : FacilityId.CommandCenter,
+                 terminal != null ? terminal.transform.position : Vector3.zero, terminal);
+        }
 
-        public static void Open(FacilityId tab, Vector3 at)
+        public static void Open(FacilityId tab, Vector3 at, FobTerminal terminal = null)
         {
             if (!UiModal.TryOpen(ModalId)) return;
             _tab = tab;
+            _terminal = terminal;
             _open = true;
             _openedAt = at;
             if (_instance != null) _instance._scroll = Vector2.zero;
@@ -58,6 +66,8 @@ namespace Deadfall.Game
         {
             if (!_open) return;
             _open = false;
+            _terminal = null;
+            if (UiModal.Owner != ModalId) return;
             UiModal.Close(ModalId);
             PlayerCursorLock c = Cursor();
             if (c != null) c.SetLocked(true);
@@ -71,12 +81,7 @@ namespace Deadfall.Game
             PlayerIdentity me = PlayerIdentity.Local;
             PlayerCursorLock c = Cursor();
             bool away = me == null || (_openedAt != Vector3.zero && (me.transform.position - _openedAt).sqrMagnitude > 6f * 6f);
-            if ((c != null && c.IsLocked) || away)
-            {
-                _open = false;
-                UiModal.Close(ModalId);
-                if (away && c != null) c.SetLocked(true);
-            }
+            if (UiModal.Owner != ModalId || (c != null && c.IsLocked) || away) Close();
         }
 
         private void Say(string text)

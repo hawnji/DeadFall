@@ -34,6 +34,35 @@ namespace Deadfall.World
         private float _height;
         private float _openT; // 0 closed .. 1 open
         private bool _opening;
+        private Renderer _front, _back;
+        private int _lampSlot;
+        internal static readonly Color ClearLamp = new Color(.12f, .98f, .47f);
+        private static readonly Color ClosedLamp = new Color(.92f, .1f, .025f);
+        private static readonly Color MovingLamp = new Color(1f, .61f, .016f);
+
+        internal void BindFrame(Renderer frame, int slot)
+        {
+            if (_front == null) _front = frame;
+            else _back = frame;
+            _lampSlot = slot;
+            SetFrameLamp(frame, slot, _opening ? MovingLamp : IsOpen ? ClearLamp : ClosedLamp);
+        }
+
+        internal static void SetFrameLamp(Renderer frame, int slot, Color color)
+        {
+            if (frame == null) return;
+            var block = new MaterialPropertyBlock();
+            block.SetColor("_BaseColor", color);
+            block.SetColor("_Color", color);
+            block.SetColor("_EmissionColor", color);
+            frame.SetPropertyBlock(block, slot);
+        }
+
+        private void UpdateFrames(Color color)
+        {
+            SetFrameLamp(_front, _lampSlot, color);
+            SetFrameLamp(_back, _lampSlot, color);
+        }
 
         public int Sector { get; private set; }
         public int ConnectionIndex { get; set; }
@@ -72,6 +101,7 @@ namespace Deadfall.World
         {
             if (IsOpen) return;
             _opening = true;
+            UpdateFrames(MovingLamp);
             _obstacle.enabled = false;
         }
 
@@ -80,6 +110,7 @@ namespace Deadfall.World
         {
             _opening = false;
             _openT = 0f;
+            UpdateFrames(ClosedLamp);
             _slab.localPosition = new Vector3(0f, _height * 0.5f, 0f);
             _slab.gameObject.SetActive(true);
             _collider.enabled = true;
@@ -96,6 +127,7 @@ namespace Deadfall.World
             {
                 _opening = false;
                 _slab.gameObject.SetActive(false); // tucked in the ceiling
+                UpdateFrames(ClearLamp);
             }
         }
     }

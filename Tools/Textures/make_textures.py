@@ -8,7 +8,6 @@ convention Unity expects. Everything is built from FFT-filtered noise, so every 
 """
 import argparse, os
 import numpy as np
-from PIL import Image
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 OUT = os.path.normpath(os.path.join(HERE, "../../Assets/_Project/Resources/Textures"))
@@ -58,6 +57,7 @@ def normal_from_height(h, strength):
 
 
 def save(name, albedo, height, strength, preview):
+    from PIL import Image
     os.makedirs(OUT, exist_ok=True)
     a = np.clip(albedo, 0, 1)
     if a.ndim == 2: a = np.stack([a, a, a], axis=-1)

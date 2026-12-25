@@ -103,7 +103,7 @@ namespace Deadfall.Game
         public float NearestObjectiveDistance(Vector3 p)
         {
             float best = float.MaxValue;
-            foreach (ObjectiveProp prop in _props.Values) if (prop != null) best = Mathf.Min(best, Vector3.Distance(p, prop.transform.position));
+            foreach (ObjectiveProp prop in _props.Values) if (prop != null && !prop.Done) best = Mathf.Min(best, Vector3.Distance(p, prop.transform.position));
             foreach (ObjectiveNest n in _nests.Values) if (n != null && n.IsAlive) best = Mathf.Min(best, Vector3.Distance(p, n.transform.position) - 1f);
             if (_zone != null) best = Mathf.Min(best, Vector3.Distance(p, _zone.transform.position) - ExtractionZone.Radius);
             return best;
@@ -821,6 +821,17 @@ namespace Deadfall.Game
             return id;
         }
 
+        // Keep the final pose in host snapshots during the existing two-second visual grace period.
+        // Otherwise the last prop disappears on clients before they ever receive its Done flag.
+        private System.Collections.IEnumerator RetireProp(ushort id, ObjectiveProp prop)
+        {
+            yield return new WaitForSeconds(2f);
+            if (!_props.TryGetValue(id, out var current) || current != prop) yield break;
+            _props.Remove(id);
+            if (prop != null) Destroy(prop.gameObject);
+            _dirty = true;
+        }
+
         private void RemovePropsOf(byte objectiveId, bool all)
         {
             _scratch.Clear();
@@ -828,8 +839,13 @@ namespace Deadfall.Game
                 if (kv.Value == null || (kv.Value.ObjectiveId == objectiveId && (all || kv.Value.Done))) _scratch.Add(kv.Key);
             foreach (ushort id in _scratch)
             {
-                if (_props.TryGetValue(id, out ObjectiveProp p) && p != null) Destroy(p.gameObject, all ? 0f : 2f);
-                _props.Remove(id);
+                ObjectiveProp p = _props[id];
+                if (!all && p != null) StartCoroutine(RetireProp(id, p));
+                else
+                {
+                    if (p != null) Destroy(p.gameObject);
+                    _props.Remove(id);
+                }
                 _channels.Remove(id);
                 _uplinks.Remove(id);
             }
@@ -889,84 +905,88 @@ namespace Deadfall.Game
         {
             using (var w = new FastBufferWriter(1024, Allocator.Temp, 8192))
             {
-                w.WriteValueSafe(IsOperation ? (byte)1 : (byte)0);
-                w.WriteValueSafe((byte)ActiveEvent);
-                w.WriteValueSafe((byte)PendingEvent);
-                w.WriteValueSafe(HasKeycard ? (byte)1 : (byte)0);
-                w.WriteValueSafe(_hold != null ? _hold.Duration : 0f);
-                w.WriteValueSafe(_hold != null ? _hold.Elapsed : 0f);
-                w.WriteValueSafe(ExtractionOccupied ? (byte)1 : (byte)0);
-                w.WriteValueSafe(_zonePos);
-                w.WriteValueSafe((ushort)Mathf.Clamp(_eventSurge, 0, ushort.MaxValue));
-
-                int oc = Mathf.Min(32, _tracker.All.Count);
-                w.WriteValueSafe((byte)oc);
-                for (int i = 0; i < oc; i++)
-                {
-                    Objective o = _tracker.All[i];
-                    w.WriteValueSafe(o.Id);
-                    w.WriteValueSafe((byte)o.Kind);
-                    w.WriteValueSafe(o.Required ? (byte)1 : (byte)0);
-                    w.WriteValueSafe((byte)o.Status);
-                    w.WriteValueSafe((byte)Mathf.Clamp(o.Progress, 0, 255));
-                    w.WriteValueSafe((byte)Mathf.Clamp(o.Target, 0, 255));
-                    w.WriteValueSafe((ushort)Mathf.Clamp(o.RewardCredits, 0, ushort.MaxValue));
-                    w.WriteValueSafe((ushort)Mathf.Clamp(o.ExpiresAfterSurge, 0, ushort.MaxValue));
-                    w.WriteValueSafe((ushort)Mathf.Clamp(Mathf.CeilToInt(o.TimeLeft), 0, ushort.MaxValue));
-                }
-
-                int pc = Mathf.Min(64, _props.Count + _nests.Count);
-                w.WriteValueSafe((byte)pc);
-                int written = 0;
-                foreach (ObjectiveProp p in _props.Values)
-                {
-                    if (p == null || written++ >= pc) continue;
-                    w.WriteValueSafe(p.Id);
-                    w.WriteValueSafe(p.ObjectiveId);
-                    w.WriteValueSafe((byte)p.Kind);
-                    w.WriteValueSafe(p.transform.position);
-                    w.WriteValueSafe(p.transform.eulerAngles.y);
-                    w.WriteValueSafe((byte)Mathf.RoundToInt(p.Progress01 * 255f));
-                    w.WriteValueSafe((byte)((p.Started ? 1 : 0) | (p.Done ? 2 : 0)));
-                    w.WriteValueSafe((byte)Mathf.CeilToInt(p.Health01 * 255f));
-                }
-                foreach (ObjectiveNest n in _nests.Values)
-                {
-                    if (n == null || written++ >= pc) continue;
-                    w.WriteValueSafe(n.NetTargetId);
-                    w.WriteValueSafe(n.ObjectiveId);
-                    w.WriteValueSafe(NestKind);
-                    w.WriteValueSafe(n.transform.position);
-                    w.WriteValueSafe(0f);
-                    w.WriteValueSafe((byte)Mathf.CeilToInt(n.Health01 * 255f));
-                    w.WriteValueSafe((byte)(n.IsAlive ? 0 : 2));
-                    w.WriteValueSafe((byte)255);
-                }
-                // Pad if any entry was null (keeps the count honest for the reader).
-                for (; written < pc; written++)
-                {
-                    w.WriteValueSafe((ushort)0);
-                    w.WriteValueSafe((byte)0);
-                    w.WriteValueSafe((byte)255);
-                    w.WriteValueSafe(Vector3.zero);
-                    w.WriteValueSafe(0f);
-                    w.WriteValueSafe((byte)0);
-                    w.WriteValueSafe((byte)0);
-                    w.WriteValueSafe((byte)0);
-                }
-
-                int sc = onlyTo == ulong.MaxValue ? Mathf.Min(4, _pendingSay.Count) : 0;
-                w.WriteValueSafe((byte)sc);
-                for (int i = 0; i < sc; i++)
-                {
-                    WriteText(w, _pendingSay[i].Item1);
-                    WriteText(w, _pendingSay[i].Item2);
-                }
-                if (onlyTo == ulong.MaxValue) _pendingSay.Clear();
-
+                WriteState(w, onlyTo);
                 if (onlyTo == ulong.MaxValue) _session.SendToRemoteClients(MsgState, w, NetworkDelivery.ReliableFragmentedSequenced);
                 else _session.SendToClient(MsgState, onlyTo, w, NetworkDelivery.ReliableFragmentedSequenced);
             }
+        }
+
+        private void WriteState(FastBufferWriter w, ulong onlyTo)
+        {
+            w.WriteValueSafe(IsOperation ? (byte)1 : (byte)0);
+            w.WriteValueSafe((byte)ActiveEvent);
+            w.WriteValueSafe((byte)PendingEvent);
+            w.WriteValueSafe(HasKeycard ? (byte)1 : (byte)0);
+            w.WriteValueSafe(_hold != null ? _hold.Duration : 0f);
+            w.WriteValueSafe(_hold != null ? _hold.Elapsed : 0f);
+            w.WriteValueSafe(ExtractionOccupied ? (byte)1 : (byte)0);
+            w.WriteValueSafe(_zonePos);
+            w.WriteValueSafe((ushort)Mathf.Clamp(_eventSurge, 0, ushort.MaxValue));
+
+            int oc = Mathf.Min(32, _tracker.All.Count);
+            w.WriteValueSafe((byte)oc);
+            for (int i = 0; i < oc; i++)
+            {
+                Objective o = _tracker.All[i];
+                w.WriteValueSafe(o.Id);
+                w.WriteValueSafe((byte)o.Kind);
+                w.WriteValueSafe(o.Required ? (byte)1 : (byte)0);
+                w.WriteValueSafe((byte)o.Status);
+                w.WriteValueSafe((byte)Mathf.Clamp(o.Progress, 0, 255));
+                w.WriteValueSafe((byte)Mathf.Clamp(o.Target, 0, 255));
+                w.WriteValueSafe((ushort)Mathf.Clamp(o.RewardCredits, 0, ushort.MaxValue));
+                w.WriteValueSafe((ushort)Mathf.Clamp(o.ExpiresAfterSurge, 0, ushort.MaxValue));
+                w.WriteValueSafe((ushort)Mathf.Clamp(Mathf.CeilToInt(o.TimeLeft), 0, ushort.MaxValue));
+            }
+
+            int pc = Mathf.Min(64, _props.Count + _nests.Count);
+            w.WriteValueSafe((byte)pc);
+            int written = 0;
+            foreach (ObjectiveProp p in _props.Values)
+            {
+                if (p == null || written++ >= pc) continue;
+                w.WriteValueSafe(p.Id);
+                w.WriteValueSafe(p.ObjectiveId);
+                w.WriteValueSafe((byte)p.Kind);
+                w.WriteValueSafe(p.transform.position);
+                w.WriteValueSafe(p.transform.eulerAngles.y);
+                w.WriteValueSafe((byte)Mathf.RoundToInt(p.Progress01 * 255f));
+                w.WriteValueSafe((byte)((p.Started ? 1 : 0) | (p.Done ? 2 : 0)));
+                w.WriteValueSafe((byte)Mathf.CeilToInt(p.Health01 * 255f));
+            }
+            foreach (ObjectiveNest n in _nests.Values)
+            {
+                if (n == null || written++ >= pc) continue;
+                w.WriteValueSafe(n.NetTargetId);
+                w.WriteValueSafe(n.ObjectiveId);
+                w.WriteValueSafe(NestKind);
+                w.WriteValueSafe(n.transform.position);
+                w.WriteValueSafe(0f);
+                w.WriteValueSafe((byte)Mathf.CeilToInt(n.Health01 * 255f));
+                w.WriteValueSafe((byte)(n.IsAlive ? 0 : 2));
+                w.WriteValueSafe((byte)255);
+            }
+            // Pad if any entry was null (keeps the count honest for the reader).
+            for (; written < pc; written++)
+            {
+                w.WriteValueSafe((ushort)0);
+                w.WriteValueSafe((byte)0);
+                w.WriteValueSafe((byte)255);
+                w.WriteValueSafe(Vector3.zero);
+                w.WriteValueSafe(0f);
+                w.WriteValueSafe((byte)0);
+                w.WriteValueSafe((byte)0);
+                w.WriteValueSafe((byte)0);
+            }
+
+            int sc = onlyTo == ulong.MaxValue ? Mathf.Min(4, _pendingSay.Count) : 0;
+            w.WriteValueSafe((byte)sc);
+            for (int i = 0; i < sc; i++)
+            {
+                WriteText(w, _pendingSay[i].Item1);
+                WriteText(w, _pendingSay[i].Item2);
+            }
+            if (onlyTo == ulong.MaxValue) _pendingSay.Clear();
         }
 
         private static string Clip(string s) => string.IsNullOrEmpty(s) ? string.Empty : s.Length > 120 ? s.Substring(0, 120) : s;
@@ -1068,12 +1088,13 @@ namespace Deadfall.Game
                     continue;
                 }
                 if (kind > (byte)ObjectiveProp.LastKind) continue;
-                if (!_props.TryGetValue(id, out ObjectiveProp p) || p == null)
+                bool firstSnapshot = !_props.TryGetValue(id, out ObjectiveProp p) || p == null;
+                if (firstSnapshot)
                 {
                     _props[id] = p = ObjectiveProp.Create(id, objectiveId, (ObjectivePropKind)kind, pos, transform);
                     p.transform.rotation = Quaternion.Euler(0f, yaw, 0f);
                 }
-                p.SetState(value / 255f, (flags & 1) != 0, (flags & 2) != 0);
+                p.SetState(value / 255f, (flags & 1) != 0, (flags & 2) != 0, firstSnapshot);
                 p.SetHealth01(health / 255f);
             }
             _scratch.Clear();

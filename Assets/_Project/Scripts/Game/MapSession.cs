@@ -33,6 +33,8 @@ namespace Deadfall.Game
         private const string MsgSecret = "df.secret";
         private const string MsgDoors = "df.doors";
         private const string MsgUse = "df.mapuse";
+        private const string MsgDent = "df.panelDent";
+        private const string MsgVent = "df.vent";
         private const string MsgBreach = "df.breach";
         public const int SecretStashCredits = 250;
         /// <summary>Credits for putting one board back on a breach (T-56).</summary>
@@ -47,7 +49,7 @@ namespace Deadfall.Game
         private readonly Dictionary<ulong, double> _repairReady = new Dictionary<ulong, double>();
         private readonly List<int> _pendingDoors = new List<int>();
         private readonly List<int> _pendingSwitches = new List<int>();
-        private readonly List<(int, int)> _pendingBoards = new List<(int, int)>();
+        private readonly List<(ulong seed, int index, int boards, bool live)> _pendingBoards = new List<(ulong, int, int, bool)>();
         private bool _hasPendingDoors;
         private bool _breachDirty;
         private readonly HashSet<int> _dirtyBreaches = new HashSet<int>();
@@ -100,6 +102,8 @@ namespace Deadfall.Game
             _session.RegisterHandler(MsgSecret, OnSecretMessage);
             _session.RegisterHandler(MsgDoors, OnDoorsMessage);
             _session.RegisterHandler(MsgUse, OnUseMessage);
+            _session.RegisterHandler(MsgDent, OnDentMessage);
+            _session.RegisterHandler(MsgVent, OnVentMessage);
             _session.RegisterHandler(MsgBreach, OnBreachMessage);
             SectorDoor.PromptFor = DoorPrompt;
             SectorDoor.Use = UseDoor;
@@ -110,6 +114,7 @@ namespace Deadfall.Game
             BreachBarricade.LocalRepairSpeed = () => RepairSpeed(PlayerIdentity.Local != null ? PlayerIdentity.Local.ClientId : 0UL);
             BreachBarricade.BrokenBoard += OnBoardBroken;
             _session.PeerConnected += OnPeerConnected;
+            SecretPanel.DentedByDamage += OnPanelDented;
             SecretPanel.BrokenByDamage += OnPanelBroken;
             LootNetwork.TakenOnHost += OnLootTaken;
         }
@@ -117,6 +122,7 @@ namespace Deadfall.Game
         private void OnDestroy()
         {
             if (Current == this) Current = null;
+            SecretPanel.DentedByDamage -= OnPanelDented;
             SecretPanel.BrokenByDamage -= OnPanelBroken;
             LootNetwork.TakenOnHost -= OnLootTaken;
             BreachBarricade.BrokenBoard -= OnBoardBroken;
@@ -128,6 +134,8 @@ namespace Deadfall.Game
                 _session.UnregisterHandler(MsgSecret);
                 _session.UnregisterHandler(MsgDoors);
                 _session.UnregisterHandler(MsgUse);
+                _session.UnregisterHandler(MsgDent);
+                _session.UnregisterHandler(MsgVent);
                 _session.UnregisterHandler(MsgBreach);
                 _session.PeerConnected -= OnPeerConnected;
             }
@@ -215,7 +223,7 @@ namespace Deadfall.Game
             // A client applies what the host sent with the map message.
             if (!IsAuthority && _pendingSeed == seed)
             {
-                foreach (int c in _pendingPanels) BreakPanel(c);
+                foreach (int c in _pendingPanels) BreakPanel(c, false);
                 _pendingPanels.Clear();
                 ApplyPendingState();
             }
@@ -348,7 +356,8 @@ namespace Deadfall.Game
             OpenSectors = 1;
             foreach (SectorDoor d in Map.Doors) d.CloseImmediate();
             foreach (DoorSwitch sw in Map.Switches) sw.SetUsed(false);
-            foreach (BreachBarricade b in Map.Breaches) b.SetBoards(BreachBarricade.MaxBoards);
+            foreach (BreachBarricade b in Map.Breaches) b.SetBoards(BreachBarricade.MaxBoards, false);
+            foreach (var vent in Map.CrawlVents) vent.Grate.GetComponent<CrawlHatch>().ResetLid();
             ApplySpawnPoints();
             if (_session != null && _session.IsHost) { SendDoors(ulong.MaxValue); SendBreaches(ulong.MaxValue, onlyDirty: false); }
             SectorsChanged?.Invoke(OpenSectors, false);
@@ -470,7 +479,7 @@ namespace Deadfall.Game
                         if (GridHasPower != null && !GridHasPower()) return; // the relay needs the grid
                         _usedSwitches.Add(index);
                         _powerAt[index] = Time.timeAsDouble + PowerRestoreSeconds;
-                        foreach (DoorSwitch sw in Map.Switches) if (sw.ConnectionIndex == index) sw.SetUsed(true);
+                        foreach (DoorSwitch sw in Map.Switches) if (sw.ConnectionIndex == index) sw.SetUsed(true, PowerRestoreSeconds);
                         RunToasts.Show($"Power relay engaged: door opens in {PowerRestoreSeconds:0} s", new Color(1f, 0.85f, 0.4f));
                         if (_session != null && _session.IsHost) SendDoors(ulong.MaxValue);
                     }
@@ -563,6 +572,25 @@ namespace Deadfall.Game
 
         // ---------------------------------------------------------------- secrets and loot
 
+        private void OnPanelDented(SecretPanel panel)
+        {
+            if (Map == null || _session == null || !_session.IsHost || !Map.SecretPanels.Contains(panel)) return;
+            using var w = new FastBufferWriter(12, Allocator.Temp);
+            w.WriteValueSafe(Seed);
+            w.WriteValueSafe(panel.ConnectionIndex);
+            _session.SendToRemoteClients(MsgDent, w, NetworkDelivery.ReliableSequenced);
+        }
+
+        private void OnDentMessage(ulong sender, FastBufferReader r)
+        {
+            if (_session.Role != SessionRole.Client || sender != NetworkManager.ServerClientId || Map == null) return;
+            r.ReadValueSafe(out ulong seed);
+            r.ReadValueSafe(out int index);
+            if (seed != Seed) return;
+            foreach (var panel in Map.SecretPanels)
+                if (panel.ConnectionIndex == index) panel.Dent();
+        }
+
         private void OnPanelBroken(SecretPanel panel)
         {
             if (Map == null || !Map.SecretPanels.Contains(panel)) return;
@@ -577,11 +605,11 @@ namespace Deadfall.Game
             }
         }
 
-        private void BreakPanel(int connection)
+        private void BreakPanel(int connection, bool animate = true)
         {
             if (Map == null) return;
             foreach (SecretPanel p in Map.SecretPanels)
-                if (p != null && p.ConnectionIndex == connection) p.Break();
+                if (p != null && p.ConnectionIndex == connection) p.Break(animate);
         }
 
         private void OnLootTaken(LootKind kind, ulong taker)
@@ -644,7 +672,7 @@ namespace Deadfall.Game
             if (seed == Seed && Map != null)
             {
                 // Same map already built: just catch up.
-                foreach (int c in _pendingPanels) BreakPanel(c);
+                foreach (int c in _pendingPanels) BreakPanel(c, false);
                 return;
             }
             if (seed == 0 && Map == null) return;
@@ -676,6 +704,31 @@ namespace Deadfall.Game
             }
         }
 
+        internal void AnimateVent(int index, float travel)
+        {
+            if (Map == null || index < 0 || index >= Map.CrawlVents.Count) return;
+            var hatch = Map.CrawlVents[index].Grate.GetComponent<CrawlHatch>();
+            if (travel == 0) hatch.Dive(Enemies.Enemy.VentSinkSeconds);
+            else hatch.Approach(travel, Enemies.Enemy.VentRiseSeconds);
+            if (_session == null || !_session.IsHost) return;
+            using (var w = new FastBufferWriter(16, Allocator.Temp))
+            {
+                w.WriteValueSafe(Seed);
+                w.WriteValueSafe(index);
+                w.WriteValueSafe(travel);
+                _session.SendToRemoteClients(MsgVent, w, NetworkDelivery.ReliableSequenced);
+            }
+        }
+
+        private void OnVentMessage(ulong sender, FastBufferReader r)
+        {
+            if (_session.Role != SessionRole.Client || sender != NetworkManager.ServerClientId) return;
+            r.ReadValueSafe(out ulong seed);
+            r.ReadValueSafe(out int index);
+            r.ReadValueSafe(out float travel);
+            if (seed == Seed) AnimateVent(index, travel);
+        }
+
         private void SendBreaches(ulong onlyTo, bool onlyDirty)
         {
             if (_session == null || !_session.IsHost || Map == null) return;
@@ -693,6 +746,7 @@ namespace Deadfall.Game
                     w.WriteValueSafe((ushort)i);
                     w.WriteValueSafe((byte)Map.Breaches[i].Boards);
                 }
+                w.WriteValueSafe(onlyDirty);
                 if (onlyTo == ulong.MaxValue) _session.SendToRemoteClients(MsgBreach, w, NetworkDelivery.ReliableSequenced);
                 else _session.SendToClient(MsgBreach, onlyTo, w, NetworkDelivery.ReliableSequenced);
             }
@@ -717,11 +771,22 @@ namespace Deadfall.Game
             if (_session.Role != SessionRole.Client) return;
             r.ReadValueSafe(out ulong seed);
             r.ReadValueSafe(out ushort count);
+            int first = _pendingBoards.Count;
             for (int i = 0; i < count; i++)
             {
                 r.ReadValueSafe(out ushort index);
                 r.ReadValueSafe(out byte boards);
-                _pendingBoards.Add((index, boards));
+                _pendingBoards.Add((seed, index, boards, false));
+            }
+            // Full state on join or reset must not replay a wave of damage and repairs.
+            if (r.Position < r.Length)
+            {
+                r.ReadValueSafe(out bool live);
+                if (live) for (int i = first; i < _pendingBoards.Count; i++)
+                {
+                    var state = _pendingBoards[i];
+                    _pendingBoards[i] = (seed, state.index, state.boards, true);
+                }
             }
             if (Map != null && seed == Seed) ApplyPendingState();
         }
@@ -744,22 +809,28 @@ namespace Deadfall.Game
                     SectorsChanged?.Invoke(OpenSectors, false);
                 }
                 _usedSwitches.Clear();
-                foreach (int i in _pendingSwitches)
+                foreach (int i in _pendingSwitches) _usedSwitches.Add(i);
+                // A run can restart while the relay is charging, before any door has opened.
+                foreach (DoorSwitch sw in Map.Switches)
                 {
-                    _usedSwitches.Add(i);
-                    foreach (DoorSwitch sw in Map.Switches) if (sw.ConnectionIndex == i) sw.SetUsed(true);
+                    int i = sw.ConnectionIndex;
+                    bool open = _pendingDoors.Contains(i);
+                    sw.SetUsed(open || _usedSwitches.Contains(i),
+                        !open && sw.Kind == DoorLock.Power ? PowerRestoreSeconds : 0f);
                 }
                 int newlyOpen = 0;
                 foreach (int i in _pendingDoors) if (i >= 0 && i < _doorOpen.Length && !_doorOpen[i]) newlyOpen++;
                 bool live = newlyOpen <= 2; // a bigger batch is a join catch-up or an Operation start: stay quiet
                 foreach (int i in _pendingDoors) OpenDoor(i, null, sync: false, sound: live);
             }
-            foreach ((int index, int boards) in _pendingBoards)
-                if (index >= 0 && index < Map.Breaches.Count)
+            if (_pendingBoards.Count != 0 && _pendingBoards[0].seed == Seed && !_pendingBoards[0].live)
+                foreach (var vent in Map.CrawlVents) vent.Grate.GetComponent<CrawlHatch>().ResetLid();
+            foreach (var (seed, index, boards, animate) in _pendingBoards)
+                if (seed == Seed && index >= 0 && index < Map.Breaches.Count)
                 {
                     BreachBarricade b = Map.Breaches[index];
-                    bool repaired = boards == b.Boards + 1;
-                    b.SetBoards(boards);
+                    bool repaired = animate && boards == b.Boards + 1;
+                    b.SetBoards(boards, animate);
                     if (repaired) b.PlayNailing();
                 }
             _pendingBoards.Clear();

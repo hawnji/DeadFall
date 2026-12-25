@@ -172,14 +172,14 @@ namespace Deadfall.World
             BuildCrawlVents(layout, map);
 
             // Breach barricades (they carve the NavMesh, so after the bake too).
-            Material wood = Mat(new Color(0.48f, 0.36f, 0.22f)), frame = Mat(new Color(0.25f, 0.25f, 0.27f));
             for (int i = 0; i < layout.Breaches.Count; i++)
             {
                 Breach br = layout.Breaches[i];
                 Vector3 edge = EdgeMid(br.Inner, br.Facing);
                 var outward = new Vector3(br.Facing.Dx(), 0f, br.Facing.Dz());
-                map.Breaches.Add(BreachBarricade.Create(i, br.Room, edge, outward, wood, frame, _root));
+                map.Breaches.Add(BreachBarricade.Create(i, br.Room, edge, outward, _root));
             }
+            DressPassages(map);
         }
 
         /// <summary>
@@ -188,7 +188,6 @@ namespace Deadfall.World
         /// </summary>
         private void BuildCrawlVents(Layout layout, BuiltMap map)
         {
-            Color frame = new Color(0.2f, 0.21f, 0.22f), slat = new Color(0.36f, 0.37f, 0.38f), dark = new Color(0.02f, 0.02f, 0.02f);
             var root = new GameObject("CrawlVents").transform;
             root.SetParent(_root, false);
             foreach (PlacedRoom r in layout.Rooms)
@@ -209,16 +208,8 @@ namespace Deadfall.World
                     var t = new GameObject($"Vent {map.CrawlVents.Count}").transform;
                     t.SetParent(root, false);
                     t.position = p;
-                    Box(t, "Hole", p + Vector3.up * 0.005f, new Vector3(0.8f, 0.01f, 0.8f), dark, collider: false);
-                    for (int e = 0; e < 4; e++)
-                    {
-                        bool alongX = e < 2;
-                        float off = (e % 2 == 0 ? -1f : 1f) * 0.42f;
-                        Vector3 c = p + (alongX ? new Vector3(0f, 0.02f, off) : new Vector3(off, 0.02f, 0f));
-                        Box(t, "Grate frame", c, alongX ? new Vector3(0.92f, 0.04f, 0.08f) : new Vector3(0.08f, 0.04f, 0.92f), frame, collider: false);
-                    }
-                    for (int i = -2; i <= 2; i++)
-                        Box(t, "Grate slat", p + new Vector3(i * 0.15f, 0.025f, 0f), new Vector3(0.05f, 0.03f, 0.78f), slat, collider: false);
+                    if (NearestWall(r, p, map.RoomCenter(r.Index) - p, out var wall))
+                        t.rotation = Quaternion.LookRotation(wall);
                     map.CrawlVents.Add(new CrawlVent { Position = p, Room = r.Index, Grate = t });
                 }
             }
@@ -308,6 +299,7 @@ namespace Deadfall.World
 
             RoomRole role = room.Template.Role;
             Theme theme = ThemeFor(room);
+            ApplyInterior(layout.Kit.Id, room, ref theme);
             Color floor = theme.FloorAlt * 0.55f; // shows as grout between the tiles (DressRoom)
             floor.a = 1f;
             float ceilingY = role == RoomRole.Secret ? 1.6f : _h;
@@ -323,9 +315,8 @@ namespace Deadfall.World
                     while (x < room.Width && room.Contains(new Cell(room.Origin.X + x, room.Origin.Z + z))) x++;
                     float x0 = (room.Origin.X + start) * _cs, x1 = (room.Origin.X + x) * _cs, zc = (room.Origin.Z + z + 0.5f) * _cs;
                     Box(t, "Floor", new Vector3((x0 + x1) * 0.5f, -0.1f, zc), new Vector3(x1 - x0, 0.2f, _cs), floor);
-                    // Drop-ceiling tiles (lighter, so the texture reads under the room lights); tunnels keep bare concrete.
-                    if (theme.Tunnel) Box(t, "Ceiling", new Vector3((x0 + x1) * 0.5f, ceilingY + 0.1f, zc), new Vector3(x1 - x0, 0.2f, _cs), new Color(0.2f, 0.2f, 0.22f));
-                    else Box(t, "Ceiling", new Vector3((x0 + x1) * 0.5f, ceilingY + 0.1f, zc), new Vector3(x1 - x0, 0.2f, _cs), new Color(0.4f, 0.4f, 0.4f), surface: Surface.CeilingTile);
+                    Box(t, "Ceiling", new Vector3((x0 + x1) * 0.5f, ceilingY + 0.1f, zc),
+                        new Vector3(x1 - x0, 0.2f, _cs), theme.RoofTint, surface: theme.Roof);
                 }
             }
 
@@ -343,27 +334,29 @@ namespace Deadfall.World
                         var dir = (Dir)d;
                         if (room.Contains(c.Step(dir))) continue;
                         Opening opening = OpeningAt(layout, room, c, dir);
-                        BuildWall(t, c, dir, opening, ceilingY, wall, theme.Tunnel ? Surface.Brick : Surface.WallPanel);
+                        BuildWall(t, c, dir, opening, ceilingY, wall, theme.Cladding);
                     }
                 }
 
             // Lights: one for small rooms, a few spread over the cells of big ones. Some flicker.
             int lights = Mathf.Clamp(room.Template.CellCount / 10, 1, 4);
             var lightCells = new List<Cell>(room.Cells());
-            var lightPoints = new List<Vector3>(lights);
+            var lightPoints = new List<Light>(lights);
             for (int li = 0; li < lights; li++)
             {
                 Cell lc = lights == 1 ? room.CenterCell : lightCells[(li * lightCells.Count) / lights + lightCells.Count / (lights * 2)];
                 var lightGo = new GameObject("Light");
                 lightGo.transform.SetParent(t, false);
-                lightGo.transform.position = new Vector3((lc.X + 0.5f) * _cs, ceilingY - 0.4f, (lc.Z + 0.5f) * _cs);
+                // Illuminate the walking surface from below the pendant, away from the ceiling.
+                float drop = role == RoomRole.Secret ? .4f : 1.24f;
+                lightGo.transform.position = new Vector3((lc.X + 0.5f) * _cs, ceilingY - drop, (lc.Z + 0.5f) * _cs);
                 var light = lightGo.AddComponent<Light>();
                 light.type = LightType.Point;
                 light.shadows = LightShadows.None;
                 light.range = lights == 1 ? Mathf.Max(b.size.x, b.size.z) * 0.85f + 2f : 16f;
-                light.intensity = (role == RoomRole.Corridor ? 1.1f : 1.5f) * theme.LightScale;
+                light.intensity = (role == RoomRole.Secret ? 1.5f : role == RoomRole.Corridor ? 2.85f : 3.4f) * theme.LightScale;
                 light.color = theme.Light;
-                lightPoints.Add(lightGo.transform.position);
+                lightPoints.Add(light);
                 if (LightFlicker.ShouldFlicker(layout.Seed, room.Index, li)) lightGo.AddComponent<LightFlicker>();
             }
 
@@ -561,7 +554,8 @@ namespace Deadfall.World
                 }
                 GameObject prop = Box(parent, tall ? "Locker" : "Crate", p + Vector3.up * (size.y * 0.5f), size, new Color(0.4f, 0.37f, 0.32f));
                 prop.transform.rotation = Quaternion.Euler(0f, propYaw, 0f);
-                ModelLibrary.Skin(prop, tall ? "prop_locker" : "prop_crate");
+                string modelId = tall ? "prop_locker" : "prop_crate";
+                MapPropMotion.Attach(ModelLibrary.Skin(prop, modelId), modelId);
                 placedProps.Add(new Vector4(p.x, 0f, p.z, Mathf.Max(size.x, size.z) * 0.5f));
                 i++;
             }

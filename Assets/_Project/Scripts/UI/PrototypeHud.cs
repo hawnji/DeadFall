@@ -305,6 +305,8 @@ namespace Deadfall.UI
             if (_weapons.ScopeView) return; // the scope has its own reticle
             if (_weapons.AimBlend > 0.9f && def.Kind == WeaponKind.Firearm)
             {
+                // Fitted optics draw their own reticle in the sight window.
+                if (WeaponSights.Optic(def, _weapons.CurrentMods) != null) return;
                 DrawRect(new Rect(cx - 2f, cy - 2f, 4, 4), new Color(0f, 0f, 0f, 0.5f));
                 DrawRect(new Rect(cx - 1f, cy - 1f, 2, 2), Color.white);
                 return;

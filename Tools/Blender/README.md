@@ -1,6 +1,29 @@
 # Blender models
 
-`build_models.py` builds every model in code and exports FBX files to `Assets/_Project/Resources/Models`.
+Build the 20 map props with Blender 5.2 using
+`blender -b --factory-startup -P Tools/Blender/map_props.py -- Temp/MapProps export`.
+Copy the exported FBXs into `Assets/_Project/Resources/Models` keeping their metadata.
+The Blender scene uses metres. The export normalizes fitted models to match the map boxes.
+Keep their pivot names and the wall mounts' rear origins intact.
+
+Build the FOB booths and supply cache with Blender 5.2 using
+`blender -b --factory-startup -P Tools/Blender/halcyon.py -- Temp/Halcyon`.
+Copy the three FBXs to `Assets/_Project/Resources/Models`, keeping their metadata.
+Use `fob_booth_wide.fbx` as the destination for the 9 m `fob_booth_fit.fbx`.
+Keep the internal fit prefix for the Command Center pivots. The general builder skips these assets unless forced.
+
+`build_models.py` exports the original models to `Assets/_Project/Resources/Models`.
+
+Build the nine mission objective models with Blender 5.2 using
+`blender -b --factory-startup -P Tools/Blender/objectives.py -- Temp/Objectives`.
+Copy the nine `obj_*.fbx` files to `Assets/_Project/Resources/Models` and keep existing metadata.
+ObjectiveMotion drives the named pivots in Unity. ObjectiveNest scales the normalized nest mesh to its hurtbox.
+
+Build the five articulated engineering models with Blender 5.2 using
+`blender -b --factory-startup -P Tools/Blender/engineering.py -- Temp/Engineering`.
+Copy only the five `eng_*.fbx` files into `Assets/_Project/Resources/Models`, preserving their Unity metadata.
+Keep the named pivots and metre scale intact. Unity drives the moving parts at runtime.
+The general builder skips these models unless you pass `--force`, which restores the older versions.
 The game loads them through `ModelLibrary` (`Assets/_Project/Scripts/Core/ModelLibrary.cs`) and falls back
 to the primitive placeholders when a file is missing.
 
@@ -16,7 +39,61 @@ blender -b --factory-startup --python Tools/Blender/build_models.py -- --preview
 - `--only enemy_lean,prop_door` rebuilds just those models.
 - New models get a `.meta` from `fbx_meta_template.txt` (a full ModelImporter section; a guid-only meta makes Unity refuse the import).
 
-Blender 4.0 is what was used (Ubuntu `apt install blender`). Newer versions should work.
+Blender 4.0 was used for the original builders. The fitted weapon sets below were tested with Blender 5.2.
+
+### Ranger-9, Breacher-12 and WASP
+
+The main builder uses `arsenal.py` for these three weapons. To also regenerate their fitted gloves,
+the WASP vertical grip pose, both Ranger magazine variants and the Breacher shell caddy, run from the project root
+
+```
+blender -b --factory-startup -P Tools/Blender/arsenal.py -- Assets/_Project/Resources/Models
+```
+
+### Anvil LMG, Mule Launcher and Vesper DMR
+
+The main builder uses `heavy.py` for the weapons. To regenerate all three guns, their standard and vertical
+grip gloves and the Anvil quick-release pouch, run from the project root
+
+```
+blender -b --factory-startup -P Tools/Blender/heavy.py -- Assets/_Project/Resources/Models
+```
+
+### Bulldog .44, Hailstorm and Kestrel PDW
+
+The main builder calls `trio.py` for the three guns. To also regenerate their glove poses, the Bulldog
+cylinder latch, the Hailstorm pull-loop drum and the Kestrel extended magazine, run
+
+```
+blender -b --factory-startup -P Tools/Blender/trio.py -- Assets/_Project/Resources/Models
+```
+
+### Saber-7, Tether Cleaver and Railspike Maul
+
+The main builder uses `melee.py` for the three weapons. To regenerate the weapons and matching glove meshes together, run
+
+```
+blender -b --factory-startup -P Tools/Blender/melee.py -- Assets/_Project/Resources/Models
+```
+
+Keep the Cleaver's `Tether` pivot at the cable anchor. The sleeve pivots and swing poses live in
+`WeaponViewmodel`. After changing handle or edge geometry, run `MeleeTimingTests` in Play Mode to
+check where the edge or centre spike crosses the aim line on the damage frame.
+
+### Attachment fit
+
+To rebuild the 15 reference-sheet attachments separately, run
+
+```
+blender -b --factory-startup -P Tools/Blender/attachments.py -- Assets/_Project/Resources/Models
+```
+
+The Kestrel uses `att_ext_mag_top` for its extended magazine. The Bulldog uses `att_bulldog_latch`
+for fast reload. The separate `att_speedloader` is available as a prop. Run `WeaponIntegrationTests`
+in Play Mode to check fitting, reticle alignment, scope transitions and iron sight restoration.
+
+Keep the removable `Irons`, `Stock` and `Mag` groups aligned with `WeaponDresser`. Sight lines and rail mounts
+live in `WeaponSights`. Muzzle tips and wrist positions live in `WeaponViewmodel`.
 
 ## Conventions
 
@@ -29,6 +106,10 @@ Blender 4.0 is what was used (Ubuntu `apt install blender`). Newer versions shou
 - Weapons are built from extruded side outlines (`Model.prof` / `Model.sym`) with one-segment chamfers for a faceted
   look, and use fixed wood / steel / polymer colours instead of tint slots. `--preview` also writes a close 3/4 shot
   of each weapon to `<folder>/weapons/`.
+- Rebuild the Halberd with `build_models.py -- --only weapon_halberd_ar`. The old GLB example in
+  `import_weapon.py` predates the removable sights and will overwrite them. Keep both sights in the
+  `Irons` child so `WeaponDresser` can hide them together. The aperture centre and post tip sit at
+  Y = 0.107 m, and the optic rail remains at Y = 0.066 m. Keep these aligned with `WeaponSights.For`.
 - Enemy models are built at the prototype definition's height and radius for their body type and scaled by the
   game for other definitions. Glowing weak points sit where the hurtboxes are (`Enemy.BuildVisual`); the
   primitives stay as invisible hurtboxes. Specimen phase parts stay as primitives.
@@ -93,3 +174,70 @@ blender -b --factory-startup --python Tools/Blender/import_generated.py -- --glb
   and `_normal.png`. `ModelLibrary` loads `T_` materials from those textures; `Editor/ModelTextureImporter` imports
   `*_normal` as normal maps. Textured models ignore the Skin tint, so variant colours don't show on them.
 - `build_models.py` skips a zombie that has a generated albedo, so a full rebuild doesn't overwrite it (`--force` does).
+
+### Co-op soldier
+
+Run this from the project root after building the Halberd AR.
+
+```sh
+blender -b --factory-startup --python-exit-code 1 -P Tools/Blender/soldier.py -- output
+```
+
+Copy `player_body.fbx` to `Assets/_Project/Resources/Models` and the two player_body PNGs
+to `Assets/_Project/Resources/Textures/Models`. Keep existing Unity metadata. The packed
+`Field-07.blend` includes the rifle for pose review. Unity attaches it separately at runtime.
+Running `build_models.py --force` restores the placeholder, so repeat the soldier export afterwards.
+
+### First-person arms
+
+Run `blender -b --factory-startup -P Tools/Blender/first_person.py -- output`.
+Copy the three `fp_*.fbx` files into `Assets/_Project/Resources/Models`, preserving metadata.
+These meshes share the soldier's texture maps. The Halberd uses fixed gloves and pivoting sleeves.
+Keep the two wrist positions in sync with `WeaponViewmodel.AddArms`.
+
+### Animated infected
+
+Run from the repository root with Blender 5.2 and a separate output directory.
+
+```sh
+blender -b --factory-startup --python-exit-code 1 -P Tools/Blender/infected.py -- output
+```
+
+Copy the four FBXs to `Assets/_Project/Resources/Models` and the eight matching albedo
+and normal maps to `Assets/_Project/Resources/Textures/Models`. Preserve existing metadata.
+Each model uses a 20-bone rig including the jaw and both clavicles. Keep `HeadMarker` under
+`Head` for the animated hurtbox. Run `ZombieIntegrationTests` in Play Mode after import.
+
+Husk uses Standard, Bolter uses Lean, and Stalker has its own mesh. Bulwark uses Plated. Goliath has a separate rig. The older `refine_characters.py` targets the original
+v0.1.7 meshes and produces incompatible UVs for these textures.
+
+### Eight additional infected
+
+Export the 61 reviewed actions and the eight rigs from the saved Blender project with Blender 5.2.
+
+```sh
+blender -b --factory-startup --python-exit-code 1 -P Tools/Blender/export_mutations.py -- Tools/Blender/Mutations.blend
+```
+
+The exporter writes directly into Resources, preserves FBX metadata, and bakes the palette into albedo and normal maps.
+Keep HeadMarker on each skull and MouthMarker on ranged rigs. Update the attack and release fractions in ZombieAnimator.Build
+if editing action lengths or markers. Run ZombieIntegrationTests in Play Mode to compare the imported skeleton with
+the expected frame during the damage or projectile callback. The Creeper uses four leg chains and the Broodmother uses six.
+
+### Character motion
+
+The infected generator calls `character_motion.py` before export. The soldier's bind pose fits the Halberd
+at 22 degrees left and 25 degrees down. Keep these angles and the 0.292 m stock offset aligned with
+`RemotePlayerProxy`, which binds the wrists in weapon space and solves the elbows as the player aims.
+The soldier uses the replicated pose in Unity and has no baked actions.
+
+The original four infected retain the eight clip names at 30 fps. In Blender, inspect Attack frames 0–27,
+with contact on frame 11. The Standard rakes with its right hand, the Lean lunges with both hands,
+the Stalker sweeps across the body, and the Plated slams both fists down. The Unity animator maps
+the windup and recovery on either side of contact. The brain controls damage timing.
+
+The foot solver uses each rig's hip, knee and ankle positions. Keep `STRIDES` synchronized with
+`ZombieAnimator.Build`. These distances are measured per full cycle before applying spawn scale.
+When checking a new export, sample the complete walk, run, hit and death clips, including the
+last frame. Check that boots plant and the fallen body settles on the floor. In Unity, also check
+the larger Stalker and Goliath spawns and both hands during the soldier's crouch and aim transitions.

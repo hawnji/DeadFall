@@ -23,7 +23,9 @@ namespace Deadfall.Game
         private IHostile _target;
         private Structure _repairTarget;
         private double _nextShot, _nextRetarget;
-        private float _bob;
+        private float _bob, _flightTime;
+        private DroneMode _previousMode;
+        private Vector3 Emitter => _body.TransformPoint(new Vector3(0f, -.093f, .12f));
         private Material _beamMat;
 
         protected override void Build()
@@ -38,6 +40,7 @@ namespace Deadfall.Game
             {
                 foreach (Transform t in model.GetComponentsInChildren<Transform>(true))
                     if (t.name.StartsWith("Rotor")) _rotors.Add(t);
+                _rotors.Sort((a, b) => string.CompareOrdinal(a.name, b.name));
             }
             HidePlaceholders();
             var beamGo = new GameObject("Beam");
@@ -45,7 +48,7 @@ namespace Deadfall.Game
             _beam = beamGo.AddComponent<LineRenderer>();
             _beam.positionCount = 2;
             _beam.startWidth = _beam.endWidth = 0.05f;
-            _beamMat = RuntimeMaterials.CreateLit(new Color(0.3f, 1f, 0.5f));
+            _beamMat = RuntimeMaterials.CreateEmissive(new Color(0.3f, 1f, 0.5f));
             _beam.sharedMaterial = _beamMat;
             _beam.enabled = false;
             _bob = Random.value * 6f;
@@ -63,10 +66,16 @@ namespace Deadfall.Game
                 Vector3 want = o.position + o.right * 0.9f + Vector3.up * (height + Mathf.Sin(Time.time * 2f + _bob) * 0.08f) - o.forward * 0.3f;
                 transform.position = Vector3.Lerp(transform.position, want, 1f - Mathf.Exp(-6f * dt));
             }
+            _flightTime = Mathf.Min(.9f, _flightTime + dt);
+            float lift = Mathf.SmoothStep(0f, 1f, _flightTime / .9f);
+            float drop = owner == null ? 0f : Mathf.Clamp(transform.position.y - owner.transform.position.y - .2f, 0f, 1.8f);
+            _body.localPosition = Vector3.down * (drop * (1f - lift));
             if (_rotors.Count > 0)
             {
                 // The model's rotors spin; the body just faces where the owner looks, tilting a little as it flies.
-                for (int i = 0; i < _rotors.Count; i++) _rotors[i].Rotate(0f, (i % 2 == 0 ? 1440f : -1440f) * dt, 0f, Space.Self);
+                float spin = (idle ? 720f : 1440f) * Mathf.Clamp01(_flightTime * 2f) * dt;
+                for (int i = 0; i < _rotors.Count; i++)
+                    _rotors[i].Rotate(0f, i % 2 == 0 ? spin : -spin, 0f, Space.Self);
                 Vector3 face = owner != null ? owner.transform.forward : _body.forward;
                 face.y = 0f;
                 if (face.sqrMagnitude > 0.01f)
@@ -82,8 +91,9 @@ namespace Deadfall.Game
                 _beam.enabled = false;
                 return;
             }
-            if (now >= _nextRetarget)
+            if (now >= _nextRetarget || Mode != _previousMode)
             {
+                _previousMode = Mode;
                 _nextRetarget = now + 0.25;
                 _target = Mode == DroneMode.Attack ? EngineeringTargeting.Nearest(transform.position, Stats.Range, transform) : null;
                 _repairTarget = Mode == DroneMode.Repair ? MostDamaged() : null;
@@ -94,7 +104,7 @@ namespace Deadfall.Game
                 bool beam = _repairTarget != null && _repairTarget.IsAlive && _repairTarget.Health01 < 1f;
                 _beam.enabled = beam;
                 if (!beam) return;
-                _beam.SetPosition(0, transform.position);
+                _beam.SetPosition(0, Emitter);
                 _beam.SetPosition(1, _repairTarget.transform.position + Vector3.up * 0.8f);
                 if (!Mirror)
                 {
@@ -107,7 +117,7 @@ namespace Deadfall.Game
             if (_target == null || !_target.IsAlive || now < _nextShot) return;
             _nextShot = now + 1f / ShotsPerSecond;
             Vector3 end = _target.AimPoint;
-            TracerPool.Instance.Spawn(transform.position, end);
+            TracerPool.Instance.Spawn(Emitter, end);
             GameAudio.Play(SfxId.ShotTurret, transform.position, 0.7f, 1.2f);
             if (Mirror) return;
             GameObject attacker = owner != null ? owner : gameObject;
@@ -135,6 +145,12 @@ namespace Deadfall.Game
                 return m.Disconnected || m.Life != LifeState.Alive;
             }
             return false;
+        }
+
+        protected override void OnDestroy()
+        {
+            if (_beamMat != null) Destroy(_beamMat);
+            base.OnDestroy();
         }
 
         private Structure MostDamaged()

@@ -79,6 +79,7 @@ namespace Deadfall.Player
         private double _meleeEndTime = double.NegativeInfinity;
         private bool _meleePending;
         private MeleeStats _activeMelee;
+        private Slot _swingSlot;
         private float _aimBlend;
         private static uint _rngCounter;
         private WeaponHandling _handling = WeaponHandling.Default;
@@ -120,7 +121,7 @@ namespace Deadfall.Player
         /// <summary>Starts a melee swing now if nothing blocks it (abilities that end in a strike).</summary>
         public bool TryMeleeNow()
         {
-            if (_current < 0 || IsMeleeing || Time.timeAsDouble < _equipEnd) return false;
+            if (_current < 0 || _meleePending || IsMeleeing || Time.timeAsDouble < _equipEnd) return false;
             Slot slot = _slots[_current];
             StartMelee(slot.IsMelee ? slot.Definition.Melee : _quickMelee, Time.timeAsDouble, slot);
             return true;
@@ -335,6 +336,13 @@ namespace Deadfall.Player
         public void Equip(int index)
         {
             if (index < 0 || index >= _slots.Count || index == _current) return;
+            // Holstering during wind-up must not land a hit with the replacement weapon.
+            if (_swingSlot != null && _swingSlot.IsMelee)
+            {
+                _meleePending = false;
+                _activeMeleeBonus = null;
+                _swingSlot = null;
+            }
             double now = Time.timeAsDouble;
             if (_current >= 0) _slots[_current].Firearm?.Holster();
             _current = index;
@@ -399,12 +407,14 @@ namespace Deadfall.Player
             bool fireIntent = f.FireHeld || f.FirePressed;
 
             // Melee (quick melee from any weapon, or the primary attack of a melee weapon)
-            if (!IsMeleeing && !equipping && !downed)
+            if (!_meleePending && !IsMeleeing && !equipping && !downed)
             {
                 if (f.MeleePressed) StartMelee(slot.IsMelee ? slot.Definition.Melee : _quickMelee, now, slot);
                 else if (slot.IsMelee && fireIntent && sprintRecovered) StartMelee(slot.Definition.Melee, now, slot);
             }
-            if (_meleePending && now >= _meleeHitTime) ResolveMelee();
+            // Present the contact pose on the exact frame the arc query runs, even at low FPS.
+            bool contact = _meleePending && now >= _meleeHitTime;
+            if (contact) ResolveMelee();
 
             // Reload
             if (slot.Firearm != null && f.ReloadPressed && !IsMeleeing && slot.Firearm.StartReload(now)) GameAudio.Play2D(SfxId.Reload);
@@ -457,7 +467,9 @@ namespace Deadfall.Player
 
             if (_viewmodel != null)
             {
-                _viewmodel.SetState(_aimBlend, EquipProgress, ReloadProgress, MeleeProgress, IsMeleeing,
+                bool swinging = slot == _swingSlot && (IsMeleeing || contact);
+                float progress = contact && slot.IsMelee ? WeaponViewmodel.ContactProgress(_activeMelee) : MeleeProgress;
+                _viewmodel.SetState(_aimBlend, EquipProgress, ReloadProgress, progress, swinging,
                     _motor != null && _motor.IsSprinting, _motor != null ? _motor.MoveFactor : 0f);
             }
         }
@@ -568,6 +580,7 @@ namespace Deadfall.Player
                 stats = _bonusMelee;
             }
             _activeMelee = stats;
+            _swingSlot = slot;
             _meleePending = true;
             _meleeHitTime = now + stats.WindupSeconds;
             _meleeEndTime = now + Math.Max(stats.RecoverySeconds, stats.WindupSeconds);

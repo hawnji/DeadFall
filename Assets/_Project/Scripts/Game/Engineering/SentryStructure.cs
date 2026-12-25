@@ -16,6 +16,7 @@ namespace Deadfall.Game
         private const float TurnSpeed = 480f;
         private const float RetargetInterval = 0.25f;
         private Transform _head;
+        private SentryMotion _motion;
         private IHostile _target;
         private double _nextShot, _nextRetarget;
 
@@ -32,14 +33,15 @@ namespace Deadfall.Game
             Part(PrimitiveType.Cube, _head, Vector3.zero, new Vector3(0.55f, 0.35f, 0.6f), new Color(0.35f, 0.75f, 0.5f), true, tintWithHealth: true);
             Part(PrimitiveType.Cube, _head, new Vector3(0.12f, 0f, 0.5f), new Vector3(0.08f, 0.08f, 0.55f), new Color(0.15f, 0.15f, 0.15f), false);
             Part(PrimitiveType.Cube, _head, new Vector3(-0.12f, 0f, 0.5f), new Vector3(0.08f, 0.08f, 0.55f), new Color(0.15f, 0.15f, 0.15f), false);
-            Dress("eng_sentry_base", transform, Vector3.zero);
-            Dress("eng_sentry_head", _head, Vector3.zero);
+            _motion = new SentryMotion(Dress("eng_sentry_base", transform, Vector3.zero),
+                Dress("eng_sentry_head", _head, Vector3.zero), _head, 1f);
             HidePlaceholders();
             if (!Mirror) CombatTargets.Register(this);
         }
 
         protected override void TickVisual(float dt)
         {
+            _motion.Tick(dt);
             double now = Time.timeAsDouble;
             if (Supply <= 0f || !Powered) return;
             if (now >= _nextRetarget || _target == null || !_target.IsAlive)
@@ -54,7 +56,7 @@ namespace Deadfall.Game
             if (now < _nextShot || Vector3.Angle(_head.forward, to) > 8f) return;
             _nextShot = now + 1f / Mathf.Max(0.5f, Stats.Rate);
             Vector3 end = _target.AimPoint;
-            TracerPool.Instance.Spawn(_head.position + _head.forward * 0.8f, end);
+            TracerPool.Instance.Spawn(_motion.Fire(), end);
             GameAudio.Play(SfxId.ShotTurret, _head.position);
             if (Mirror) return;
             Supply = Mathf.Max(0f, Supply - 1f);

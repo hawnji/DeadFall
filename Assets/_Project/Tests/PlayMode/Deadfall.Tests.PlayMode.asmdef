@@ -11,6 +11,8 @@
         "Deadfall.World",
         "Deadfall.Encounters",
         "Deadfall.Engineering",
+        "Deadfall.Game",
+        "Deadfall.Rules.Engineering",
         "Deadfall.Missions",
         "Deadfall.RunSystems",
         "Deadfall.Progression",
