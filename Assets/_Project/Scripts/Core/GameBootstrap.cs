@@ -9,6 +9,7 @@ namespace Deadfall.Core
     public static class GameBootstrap
     {
         public static bool IsInitialized { get; private set; }
+        private static int _reportFrame;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
         private static void ResetState() => IsInitialized = false;
@@ -21,27 +22,33 @@ namespace Deadfall.Core
 
             var settings = new PlayerPrefsSettingsService();
             ServiceRegistry.Register<ISettingsService>(settings);
-            ApplyFrameRate(settings.Current);
             ApplyDisplay(settings.Current);
-            settings.Changed += ApplyFrameRate;
             settings.Changed += ApplyDisplay;
+            if (!Application.isEditor)
+            {
+                // Screen.SetResolution takes effect after the current frame.
+                _reportFrame = Time.frameCount + 10;
+                Application.onBeforeRender += ReportDisplay;
+            }
 
             GameLog.Verbose("Bootstrap", "Core services initialized");
+        }
+
+        private static void ReportDisplay()
+        {
+            if (Time.frameCount < _reportFrame) return;
+            Application.onBeforeRender -= ReportDisplay;
+            GameLog.Info("Display", $"Output {Screen.width} x {Screen.height}, {Screen.fullScreenMode}, desktop {DisplayOptions.Desktop}");
         }
 
         private static void ApplyDisplay(GameSettings s)
         {
             if (s.QualityLevel >= 0 && s.QualityLevel < QualitySettings.names.Length && QualitySettings.GetQualityLevel() != s.QualityLevel)
                 QualitySettings.SetQualityLevel(s.QualityLevel, true);
-            if (Application.isEditor) return;
-            FullScreenMode mode = s.Windowed ? FullScreenMode.Windowed : FullScreenMode.FullScreenWindow;
-            if (Screen.fullScreenMode != mode) Screen.fullScreenMode = mode;
-        }
-
-        private static void ApplyFrameRate(GameSettings s)
-        {
+            // Presets can overwrite VSync, so apply explicit overrides last.
             QualitySettings.vSyncCount = s.VSync ? 1 : 0;
             Application.targetFrameRate = !s.VSync && s.FrameRateCap > 0 ? s.FrameRateCap : -1;
+            if (!Application.isEditor) DisplayOptions.Apply(s);
         }
     }
 }

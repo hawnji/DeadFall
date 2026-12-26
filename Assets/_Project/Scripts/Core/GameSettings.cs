@@ -7,7 +7,7 @@ namespace Deadfall.Core
     [Serializable]
     public sealed class GameSettings
     {
-        public const int CurrentVersion = 4;
+        public const int CurrentVersion = 5;
 
         public int Version = CurrentVersion;
         /// <summary>Degrees of rotation per mouse count at sensitivity 1.</summary>
@@ -35,6 +35,10 @@ namespace Deadfall.Core
         /// <summary>Index into the project's quality levels; -1 keeps the project default.</summary>
         public int QualityLevel = -1;
         public bool Windowed;
+        // Zero follows the desktop, including on upgrades from versions without a resolution selector.
+        public int ResolutionWidth, ResolutionHeight;
+        public int RenderPercent = 100;
+        public int MsaaSamples = 1;
         /// <summary>Small frame-rate counter in the corner (release builds; dev builds always show the dev readout).</summary>
         public bool ShowFps;
         /// <summary>Floating damage numbers on hits.</summary>
@@ -57,6 +61,9 @@ namespace Deadfall.Core
             if (Version < 3 && Mathf.Abs(AmbienceVolume - OldDefaultMusicVolume) < 0.001f) AmbienceVolume = DefaultMusicVolume;
             if (Version < 4 && Mathf.Abs(AmbienceVolume - V3DefaultMusicVolume) < 0.001f) AmbienceVolume = DefaultMusicVolume;
             QualityLevel = Mathf.Clamp(QualityLevel, -1, 32);
+            if (ResolutionWidth < 800 || ResolutionHeight < 600) ResolutionWidth = ResolutionHeight = 0;
+            RenderPercent = RenderPercent <= 0 ? 100 : Mathf.Clamp(RenderPercent, 50, 150);
+            if (MsaaSamples != 2 && MsaaSamples != 4 && MsaaSamples != 8) MsaaSamples = 1;
             if (KeyBindings == null) KeyBindings = new string[0];
             Version = CurrentVersion;
         }

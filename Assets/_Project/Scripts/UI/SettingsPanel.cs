@@ -16,7 +16,9 @@ namespace Deadfall.UI
         private ISettingsService _settings;
         private PlayerCursorLock _cursor;
         private bool _open;
-        private enum Tab { General, Keybinds }
+        private enum Tab { General, Graphics, Keybinds }
+        private System.Collections.Generic.List<Vector2Int> _sizes;
+        private static readonly int[] Scales = { 50, 60, 70, 80, 90, 100, 110, 125, 150 };
         private Tab _tab;
         /// <summary>The action waiting for a key press, or null.</summary>
         private string _capturing;
@@ -35,6 +37,7 @@ namespace Deadfall.UI
         {
             if (_settings == null && !ServiceRegistry.TryGet(out _settings)) return;
             if (!UiModal.TryOpen(Owner)) return;
+            _sizes = DisplayOptions.Sizes(DisplayOptions.Desktop, Screen.resolutions);
             _open = true;
         }
 
@@ -66,12 +69,19 @@ namespace Deadfall.UI
             float colW = (c.width - 40f) * 0.5f;
             float lx = c.x, rx = c.x + colW + 40f;
             if (HudKit.Button(new Rect(c.x, c.y, 160f, 34f), "General", on: _tab == Tab.General, size: 14)) { _tab = Tab.General; StopCapture(); }
-            if (HudKit.Button(new Rect(c.x + 170f, c.y, 160f, 34f), "Keybinds", on: _tab == Tab.Keybinds, size: 14)) _tab = Tab.Keybinds;
+            if (HudKit.Button(new Rect(c.x + 170f, c.y, 160f, 34f), "Graphics", on: _tab == Tab.Graphics, size: 14)) { _tab = Tab.Graphics; StopCapture(); }
+            if (HudKit.Button(new Rect(c.x + 340f, c.y, 160f, 34f), "Keybinds", on: _tab == Tab.Keybinds, size: 14)) _tab = Tab.Keybinds;
             float y = c.y + 52f;
             if (_tab == Tab.Keybinds)
             {
                 changed |= DrawKeybinds(s, c, lx, rx, colW, y);
                 FinishWindow(s, c, changed);
+                return;
+            }
+
+            if (_tab == Tab.Graphics)
+            {
+                FinishWindow(s, c, DrawGraphics(s, c, lx, rx, colW, y));
                 return;
             }
 
@@ -82,36 +92,84 @@ namespace Deadfall.UI
             changed |= Volume(lx, ref y, colW, "Music", ref s.AmbienceVolume);
             changed |= Volume(lx, ref y, colW, "Interface", ref s.InterfaceVolume);
 
-            y += 12f;
-            HudKit.Section(new Rect(lx, y, colW, 22f), "Controls");
+            y = c.y + 52f;
+            HudKit.Section(new Rect(rx, y, colW, 22f), "Controls");
             y += 34f;
-            changed |= Number(lx, ref y, colW, "Mouse sensitivity", ref s.MouseSensitivity, 0.1f, 5f, s.MouseSensitivity.ToString("0.00"));
-            changed |= Number(lx, ref y, colW, "Aim sensitivity", ref s.AimSensitivityMultiplier, 0.2f, 1.5f, $"{Mathf.RoundToInt(s.AimSensitivityMultiplier * 100f)}%");
-            changed |= Toggle(lx, ref y, colW, "Invert look", ref s.InvertY);
+            changed |= Number(rx, ref y, colW, "Mouse sensitivity", ref s.MouseSensitivity, 0.1f, 5f, s.MouseSensitivity.ToString("0.00"));
+            changed |= Number(rx, ref y, colW, "Aim sensitivity", ref s.AimSensitivityMultiplier, 0.2f, 1.5f, $"{Mathf.RoundToInt(s.AimSensitivityMultiplier * 100f)}%");
+            changed |= Toggle(rx, ref y, colW, "Invert look", ref s.InvertY);
+            changed |= Toggle(rx, ref y, colW, "Damage numbers", ref s.DamageNumbers);
+            FinishWindow(s, c, changed);
+        }
 
-            float y2 = c.y + 52f;
-            HudKit.Section(new Rect(rx, y2, colW, 22f), "Video");
-            y2 += 34f;
-            changed |= Number(rx, ref y2, colW, "Field of view", ref s.FieldOfView, 70f, 110f, $"{Mathf.RoundToInt(s.FieldOfView)}°");
+        private bool DrawGraphics(GameSettings s, Rect c, float lx, float rx, float colW, float y)
+        {
+            if (_sizes[0] != DisplayOptions.Desktop)
+                _sizes = DisplayOptions.Sizes(DisplayOptions.Desktop, Screen.resolutions);
+            float y2 = y;
+            HudKit.Section(new Rect(lx, y, colW, 22f), "Display");
+            y += 34f;
+            bool changed = Cycle(lx, ref y, colW, "Display mode", s.Windowed ? "Windowed" : "Borderless", true,
+                () => s.Windowed = !s.Windowed);
+            int index = DisplayOptions.Selection(s, _sizes);
+            var size = _sizes[index];
+            string label = $"{size.x} × {size.y}" + (index == 0 ? "  Native" : "");
+            HudKit.Label(new Rect(lx, y, 130, 30), "Resolution", 14, HudKit.Text);
+            float end = lx + colW;
+            int step = 0;
+            if (HudKit.Button(new Rect(end - 205, y, 30, 30), "<", enabled: _sizes.Count > 1)) step = -1;
+            HudKit.Label(new Rect(end - 175, y, 145, 30), label, 13, HudKit.Text, TextAnchor.MiddleCenter);
+            if (HudKit.Button(new Rect(end - 30, y, 30, 30), ">", enabled: _sizes.Count > 1)) step = 1;
+            if (step != 0)
+            {
+                index = (index + step + _sizes.Count) % _sizes.Count;
+                size = index == 0 ? Vector2Int.zero : _sizes[index];
+                s.ResolutionWidth = size.x;
+                s.ResolutionHeight = size.y;
+                changed = true;
+            }
+            y += 40f;
+            changed |= Number(lx, ref y, colW, "Field of view", ref s.FieldOfView, 70f, 110f, $"{Mathf.RoundToInt(s.FieldOfView)}°");
             s.FieldOfView = Mathf.Round(s.FieldOfView);
+
+            HudKit.Section(new Rect(rx, y2, colW, 22f), "Frame rate");
+            y2 += 34f;
             changed |= Toggle(rx, ref y2, colW, "VSync", ref s.VSync);
             changed |= Cycle(rx, ref y2, colW, "Frame rate cap", s.FrameRateCap > 0 ? $"{s.FrameRateCap} FPS" : "Unlimited", !s.VSync, () =>
             {
                 int i = System.Array.IndexOf(Caps, s.FrameRateCap);
                 s.FrameRateCap = Caps[(i + 1) % Caps.Length];
             });
+            changed |= Toggle(rx, ref y2, colW, "Show FPS", ref s.ShowFps);
+            y += 16f;
+            HudKit.Section(new Rect(lx, y, colW, 22f), "Image quality");
+            y += 34f;
             string[] levels = QualitySettings.names;
             int q = s.QualityLevel >= 0 && s.QualityLevel < levels.Length ? s.QualityLevel : QualitySettings.GetQualityLevel();
-            changed |= Cycle(rx, ref y2, colW, "Quality", levels.Length > 0 ? levels[Mathf.Clamp(q, 0, levels.Length - 1)] : "Default", levels.Length > 1, () =>
-            {
-                s.QualityLevel = (q + 1) % levels.Length;
-            });
-            changed |= Toggle(rx, ref y2, colW, "Windowed", ref s.Windowed);
-            changed |= Toggle(rx, ref y2, colW, "Show FPS", ref s.ShowFps);
-            changed |= Toggle(lx, ref y, colW, "Damage numbers", ref s.DamageNumbers);
-            HudKit.Label(new Rect(rx, y2, colW, 40f), "Window mode applies in builds only. The frame rate cap is used when VSync is off.", 12, HudKit.TextDim, TextAnchor.UpperLeft, wrap: true);
+            changed |= Cycle(lx, ref y, colW, "Preset", levels.Length > 0 ? levels[q] : "Default", levels.Length > 1,
+                () => s.QualityLevel = (q + 1) % levels.Length);
+            changed |= Cycle(lx, ref y, colW, "Render scale", $"{s.RenderPercent}%", true,
+                () => s.RenderPercent = Scales[(System.Array.IndexOf(Scales, s.RenderPercent) + 1) % Scales.Length]);
+            changed |= Cycle(lx, ref y, colW, "Anti-aliasing", s.MsaaSamples == 1 ? "Off" : $"{s.MsaaSamples}× MSAA", true,
+                () => s.MsaaSamples = s.MsaaSamples == 8 ? 1 : s.MsaaSamples * 2);
 
-            FinishWindow(s, c, changed);
+            y2 += 16f;
+            HudKit.Section(new Rect(rx, y2, colW, 22f), "Current output");
+            y2 += 34f;
+            HudKit.Label(new Rect(rx, y2, colW, 30), $"{Screen.width} × {Screen.height} pixels", 18, HudKit.Text, head: true);
+            if (HudKit.Button(new Rect(rx, y2 + 40, colW, 30), "Use native resolution", size: 14))
+            {
+                s.ResolutionWidth = s.ResolutionHeight = 0;
+                s.RenderPercent = 100;
+                s.Windowed = false;
+                changed = true;
+            }
+            HudKit.Label(new Rect(rx, y2 + 81, colW, 66), "Native uses borderless mode at 100% scale. Lower the scale for more FPS or raise it for finer detail.", 13, HudKit.TextDim, TextAnchor.UpperLeft, wrap: true);
+            HudKit.Label(new Rect(lx, y + 36, c.width, 44), Application.isEditor
+                ? "Test display mode, resolution, render scale and MSAA in the standalone player."
+                : "VSync overrides the frame rate cap. Changes apply immediately and save when you close Settings.",
+                13, HudKit.TextDim, TextAnchor.UpperLeft, wrap: true);
+            return changed;
         }
 
         private void FinishWindow(GameSettings s, Rect c, bool changed)
@@ -121,12 +179,30 @@ namespace Deadfall.UI
             {
                 StopCapture();
                 if (_tab == Tab.Keybinds) s.KeyBindings = new string[0];
+                else if (_tab == Tab.Graphics)
+                {
+                    var d = new GameSettings();
+                    s.Windowed = d.Windowed;
+                    s.ResolutionWidth = s.ResolutionHeight = 0;
+                    s.RenderPercent = d.RenderPercent;
+                    s.MsaaSamples = d.MsaaSamples;
+                    s.QualityLevel = QualitySettings.names.Length - 1;
+                    s.VSync = d.VSync;
+                    s.FrameRateCap = d.FrameRateCap;
+                    s.ShowFps = d.ShowFps;
+                    s.FieldOfView = d.FieldOfView;
+                }
                 else
                 {
-                    string[] keys = s.KeyBindings;
                     var d = new GameSettings();
-                    JsonUtility.FromJsonOverwrite(JsonUtility.ToJson(d), s);
-                    s.KeyBindings = keys; // keybinds have their own reset on their tab
+                    s.MasterVolume = d.MasterVolume;
+                    s.EffectsVolume = d.EffectsVolume;
+                    s.AmbienceVolume = d.AmbienceVolume;
+                    s.InterfaceVolume = d.InterfaceVolume;
+                    s.MouseSensitivity = d.MouseSensitivity;
+                    s.AimSensitivityMultiplier = d.AimSensitivityMultiplier;
+                    s.InvertY = d.InvertY;
+                    s.DamageNumbers = d.DamageNumbers;
                 }
                 changed = true;
             }
