@@ -31,6 +31,7 @@ namespace Deadfall.Core
         private bool _shown = true;
         private float _phase;
         private bool _rainbow;
+        private bool _detailed;
         private float _range = Range;
 
         /// <summary>How far away a quest-objective (rainbow) glow still shows.</summary>
@@ -40,12 +41,12 @@ namespace Deadfall.Core
         /// Adds a glow to <paramref name="target"/> around every mesh renderer under it that is visible now (hidden
         /// placeholder parts are skipped). Call after the object's model is in place. Returns the glow (or null).
         /// </summary>
-        public static InteractGlow Add(GameObject target, Color color, Func<bool> active = null)
+        public static InteractGlow Add(GameObject target, Color color, Func<bool> active = null, bool detailed = false)
         {
             if (target == null) return null;
             var g = target.GetComponent<InteractGlow>();
             if (g == null) g = target.AddComponent<InteractGlow>();
-            g.Build(color, active);
+            g.Build(color, active, detailed);
             return g;
         }
 
@@ -60,10 +61,11 @@ namespace Deadfall.Core
             return g;
         }
 
-        private void Build(Color color, Func<bool> active)
+        private void Build(Color color, Func<bool> active, bool detailed)
         {
             foreach (GameObject s in _shells) if (s != null) Destroy(s);
             _shells.Clear();
+            _detailed = detailed;
             _color = color;
             _active = active;
             _phase = UnityEngine.Random.value * 6f;
@@ -71,6 +73,14 @@ namespace Deadfall.Core
             {
                 _material = RuntimeMaterials.CreateEmissive(color, 2.2f);
                 if (_material.HasProperty("_Cull")) _material.SetFloat("_Cull", 1f); // draw back faces only: the rim
+            }
+            // Close-up machines have their own point lights. An emissive-only rim
+            // avoids adding reflected light on top of the interaction color.
+            if (detailed)
+            {
+                RuntimeMaterials.SetColor(_material, Color.black);
+                if (_material.HasProperty("_Smoothness")) _material.SetFloat("_Smoothness", 0f);
+                if (_material.HasProperty("_EmissionColor")) _material.SetColor("_EmissionColor", color * 1.15f);
             }
             foreach (MeshRenderer r in GetComponentsInChildren<MeshRenderer>(false))
             {
@@ -95,17 +105,24 @@ namespace Deadfall.Core
             go.transform.localPosition = b.center - Vector3.Scale(b.center, scale);
             go.AddComponent<MeshFilter>().sharedMesh = mesh;
             var mr = go.AddComponent<MeshRenderer>();
-            mr.sharedMaterial = _material;
+            // Unity draws only submesh zero with a single material slot.
+            if (_detailed && mesh.subMeshCount > 1)
+            {
+                var slots = new Material[mesh.subMeshCount];
+                Array.Fill(slots, _material);
+                mr.sharedMaterials = slots;
+            }
+            else mr.sharedMaterial = _material;
             mr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
             mr.receiveShadows = false;
             return go;
         }
 
-        private static float Grow(float size, float lossy)
+        private float Grow(float size, float lossy)
         {
             float s = Mathf.Abs(size * lossy);
             if (s < 0.001f) return 1f;
-            return 1f + 2f * Thickness / s;
+            return 1f + 2f * (_detailed ? .012f : Thickness) / s;
         }
 
         private void Update()
@@ -127,7 +144,7 @@ namespace Deadfall.Core
             float pulse = 0.75f + 0.25f * Mathf.Sin(Time.time * 3f + _phase);
             Color c = _rainbow ? Color.HSVToRGB(Mathf.Repeat(Time.time * 0.22f + _phase * 0.1f, 1f), 0.85f, 1f) : _color;
             if (_rainbow && _material.HasProperty("_BaseColor")) _material.SetColor("_BaseColor", c);
-            if (_material.HasProperty("_EmissionColor")) _material.SetColor("_EmissionColor", c * (2.2f * pulse));
+            if (_material.HasProperty("_EmissionColor")) _material.SetColor("_EmissionColor", c * ((_detailed ? 1.15f : 2.2f) * pulse));
         }
 
         private void OnDestroy()

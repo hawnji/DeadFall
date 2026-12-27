@@ -9,6 +9,8 @@ namespace Deadfall.Game
     public sealed class FobTerminal : MonoBehaviour, IInteractable
     {
         public FacilityId Facility;
+        internal FobPresence Presence;
+        private FacilityMotion _motion;
         private Transform _keyboard;
         private Transform[] _displays, _shutters;
         private Vector3 _keyboardRest;
@@ -19,6 +21,7 @@ namespace Deadfall.Game
             string prefix = wide ? "fob_booth_fit-" : "fob_booth-";
             _keyboard = model.Find(prefix + "Keyboard");
             if (_keyboard == null) return;
+            _motion = new FacilityMotion(model, Facility);
             _keyboardRest = _keyboard.localPosition;
             _displays = new Transform[wide ? 2 : 1];
             for (int i = 0; i < _displays.Length; i++) _displays[i] = model.Find(prefix + "Display" + i);
@@ -31,7 +34,7 @@ namespace Deadfall.Game
         private void LateUpdate()
         {
             if (_keyboard == null) return;
-            bool usingDesk = FobPanel.IsUsing(this);
+            bool usingDesk = FobPanel.IsUsing(this) || (Presence != null && Presence.Occupied(Facility));
             var player = PlayerIdentity.Local;
             // The live facility board must be readable before use, including at locked booths.
             bool near = player != null && (player.transform.position - transform.position).sqrMagnitude <= 36f;
@@ -52,6 +55,7 @@ namespace Deadfall.Game
                 }
             }
             float desk = Mathf.MoveTowards(_desk, usingDesk ? 1f : 0f, Time.unscaledDeltaTime / .72f);
+            if (desk != 0 || _desk != 0) _motion.Pose(desk);
             if (desk == _desk) return;
             _desk = desk;
             PoseDesk();

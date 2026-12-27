@@ -35,6 +35,7 @@ namespace Deadfall.Game
         private const string MsgUse = "df.mapuse";
         private const string MsgDent = "df.panelDent";
         private const string MsgVent = "df.vent";
+        private const string MsgStation = "df.stationCycle";
         private const string MsgBreach = "df.breach";
         public const int SecretStashCredits = 250;
         /// <summary>Credits for putting one board back on a breach (T-56).</summary>
@@ -106,6 +107,7 @@ namespace Deadfall.Game
             _session.RegisterHandler(MsgDent, OnDentMessage);
             _session.RegisterHandler(MsgVent, OnVentMessage);
             _session.RegisterHandler(MsgBreach, OnBreachMessage);
+            _session.RegisterHandler(MsgStation, OnStationCycle);
             SectorDoor.PromptFor = DoorPrompt;
             SectorDoor.Use = UseDoor;
             DoorSwitch.PromptFor = SwitchPrompt;
@@ -138,6 +140,7 @@ namespace Deadfall.Game
                 _session.UnregisterHandler(MsgDent);
                 _session.UnregisterHandler(MsgVent);
                 _session.UnregisterHandler(MsgBreach);
+                _session.UnregisterHandler(MsgStation);
                 _session.PeerConnected -= OnPeerConnected;
             }
             Clear();
@@ -628,6 +631,56 @@ namespace Deadfall.Game
             SendDoors(clientId);
             SendBreaches(clientId, onlyDirty: false);
             LootNetwork.SendState(clientId);
+        }
+
+        // Cosmetic receipt only. Credit deductions and grants stay on their existing paths.
+        internal void StationPurchased(StationUse kind, int index = 0)
+        {
+            if (!IsAuthority || Map == null) return;
+            double started = StationMotion.Now;
+            PlayStation(kind, index, started);
+            if (!_session.IsHost || _session.RemotePeerCount == 0) return;
+            using var w = new FastBufferWriter(18, Allocator.Temp);
+            w.WriteValueSafe(Seed);
+            w.WriteValueSafe((byte)kind);
+            w.WriteValueSafe((byte)index);
+            w.WriteValueSafe(started);
+            _session.SendToRemoteClients(MsgStation, w, NetworkDelivery.ReliableSequenced);
+        }
+
+        private void OnStationCycle(ulong sender, FastBufferReader reader)
+        {
+            if (_session.Role != SessionRole.Client || sender != NetworkManager.ServerClientId || Map == null) return;
+            reader.ReadValueSafe(out ulong seed);
+            if (seed != Seed) return;
+            reader.ReadValueSafe(out byte kind);
+            reader.ReadValueSafe(out byte index);
+            reader.ReadValueSafe(out double started);
+            PlayStation((StationUse)kind, index, started);
+        }
+
+        private static void PlayStation(StationUse kind, int index, double started)
+        {
+            var perks = PerkMachineDirector.Current;
+            var ammo = AmmoStationDirector.Current;
+            Component station;
+            switch (kind)
+            {
+                case StationUse.Bench: station = perks?.Bench; break;
+                case StationUse.Forge: station = perks?.Forge; break;
+                case StationUse.Perk:
+                    if (!perks || index >= perks.Machines.Count) return;
+                    station = perks.Machines[index];
+                    break;
+                case StationUse.Ammo:
+                case StationUse.Syringe:
+                    if (!ammo || index >= ammo.Stations.Count) return;
+                    station = ammo.Stations[index];
+                    if (kind == StationUse.Syringe && station) station = station.GetComponentInChildren<SyringeDispenser>();
+                    break;
+                default: return;
+            }
+            if (station && station.TryGetComponent<StationMotion>(out var motion)) motion.Play(started);
         }
 
         private void SendMap(ulong onlyTo)

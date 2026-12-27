@@ -346,6 +346,7 @@ namespace Deadfall.Game
                 w.WriteValueSafe(Mathf.Max(0f, _timer));
                 w.WriteValueSafe((byte)toast.Length);
                 for (int i = 0; i < toast.Length; i++) w.WriteValueSafe((ushort)toast[i]);
+                w.WriteValueSafe(StationMotion.Now);
                 if (onlyTo == ulong.MaxValue) _session.SendToRemoteClients(MsgState, w, NetworkDelivery.ReliableSequenced);
                 else _session.SendToClient(MsgState, onlyTo, w, NetworkDelivery.ReliableSequenced);
             }
@@ -353,7 +354,7 @@ namespace Deadfall.Game
 
         private void OnState(ulong sender, FastBufferReader r)
         {
-            if (IsAuthority) return;
+            if (IsAuthority || sender != NetworkManager.ServerClientId) return;
             r.ReadValueSafe(out byte mode);
             r.ReadValueSafe(out Vector3 pos);
             r.ReadValueSafe(out float yaw);
@@ -369,6 +370,11 @@ namespace Deadfall.Game
             {
                 r.ReadValueSafe(out ushort ch);
                 chars[i] = (char)ch;
+            }
+            if (r.Position < r.Length)
+            {
+                r.ReadValueSafe(out double sent);
+                timeLeft = Mathf.Max(0, timeLeft - Mathf.Max(0, (float)(StationMotion.Now - sent)));
             }
             if (mode > (byte)GunDispenser.Mode.Leaving) return;
             _mode = (GunDispenser.Mode)mode;

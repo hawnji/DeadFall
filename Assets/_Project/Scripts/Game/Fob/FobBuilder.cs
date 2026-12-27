@@ -6,9 +6,9 @@ using UnityEngine;
 namespace Deadfall.Game
 {
     /// <summary>
-    /// Greybox FOB Halcyon (GAME_DESIGN §13), built from primitives: a hangar floor with the seven facility booths
-    /// around the walls, each with a console (<see cref="FobTerminal"/>). Art replaces the booths later; the
-    /// consoles and layout stay.
+    /// FOB Halcyon (GAME_DESIGN §13), built from primitives: a hangar floor with the seven facility booths
+    /// around the walls, each with a console (<see cref="FobTerminal"/>). Custom models retain the
+    /// consoles and layout.
     /// </summary>
     public static class FobBuilder
     {
@@ -71,8 +71,20 @@ namespace Deadfall.Game
             terminals.Add(Booth(root, FacilityId.TrophyRoom, new Vector3(8.5f, 0f, -hz), 0f));
 
             Vector3 spawn = origin + new Vector3(0f, 0.05f, -2.5f);
+            root.gameObject.AddComponent<FobPresence>().Bind(terminals);
             return new Built(root, spawn, 0f, terminals);
         }
+
+        public static string ModelId(FacilityId id) => id switch
+        {
+            FacilityId.Armory => "fob_armory",
+            FacilityId.ResearchLab => "fob_research",
+            FacilityId.EngineeringWorkshop => "fob_engineering",
+            FacilityId.IntelligenceCenter => "fob_intel",
+            FacilityId.TrainingRange => "fob_training",
+            FacilityId.TrophyRoom => "fob_trophy",
+            _ => "fob_command"
+        };
 
         private static FobTerminal Booth(Transform root, FacilityId facility, Vector3 pos, float yaw, bool wide = false)
         {
@@ -93,14 +105,23 @@ namespace Deadfall.Game
             GameObject desk = Box(booth, "Console", new Vector3(0f, 0.55f, 0f), new Vector3(wide ? 3.2f : 2f, 1.1f, 0.9f), new Color(0.3f, 0.32f, 0.35f));
             Box(booth, "Glow", new Vector3(0f, 1.12f, 0f), new Vector3(0.9f, 0.04f, 0.8f), c, collider: false);
             // Keep the original console and walls for interaction and collision.
-            GameObject model = ModelLibrary.Spawn(wide ? "fob_booth_wide" : "fob_booth", booth, slot => ModelLibrary.SlotFromAccent(slot, c));
-            if (model != null) ModelLibrary.HideExcept(booth, model.transform);
+            GameObject model = ModelLibrary.Spawn(ModelId(facility), booth, slot => ModelLibrary.SlotFromAccent(slot, c));
+            if (model != null)
+            {
+                ModelLibrary.HideExcept(booth, model.transform);
+                foreach (int side in new[] { -1, 1 })
+                {
+                    var cabinet = model.AddComponent<BoxCollider>();
+                    cabinet.center = new Vector3(side * (wide ? 3.375f : 2.16f), 1.45f, -.78f);
+                    cabinet.size = new Vector3(wide ? 1.74f : 1.24f, 2.9f, 1.68f);
+                }
+            }
             // Info board over the booth's big screen (just in front of it).
             FacilityBoard.Build(booth, facility, new Vector3(0f, 2.2f, -1.95f), w * 0.5f, 1.4f);
             var t = desk.AddComponent<FobTerminal>();
             t.Facility = facility;
             if (model != null) t.BindModel(model.transform, wide);
-            InteractGlow.Add(model != null ? model : desk, InteractGlow.Objectives);
+            InteractGlow.Add(model != null ? model : desk, InteractGlow.Objectives, detailed: model != null);
             return t;
         }
 

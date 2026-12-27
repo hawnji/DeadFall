@@ -76,7 +76,7 @@ namespace Deadfall.Tests.PlayMode
             {
                 var booth = terminal.transform.parent;
                 bool wide = terminal.Facility == FacilityId.CommandCenter;
-                var model = Part(booth, wide ? "Model_fob_booth_wide" : "Model_fob_booth");
+                var model = Part(booth, "Model_" + FobBuilder.ModelId(terminal.Facility));
                 string prefix = wide ? "fob_booth_fit-" : "fob_booth-";
                 Assert.AreEqual(wide ? 9 : 6, model.GetComponent<MeshFilter>().sharedMesh.bounds.size.x, .4f);
                 Assert.IsNotNull(booth.GetComponentInChildren<FacilityBoard>());
@@ -91,7 +91,7 @@ namespace Deadfall.Tests.PlayMode
                         Part(model, prefix + "Shutter" + sign + "_" + i);
             }
             var locked = built.Terminals.Single(x => x.Facility == FacilityId.ResearchLab);
-            var lab = locked.transform.parent.Find("Model_fob_booth");
+            var lab = locked.transform.parent.Find("Model_fob_research");
             var shutter = Part(lab, "fob_booth-Shutter1_0");
             float rest = shutter.localPosition.y;
             _player.transform.position = locked.transform.position + locked.transform.forward * 2;
@@ -115,7 +115,7 @@ namespace Deadfall.Tests.PlayMode
             {
                 bool wide = terminal.Facility == FacilityId.CommandCenter;
                 string prefix = wide ? "fob_booth_fit-" : "fob_booth-";
-                var model = terminal.transform.parent.Find(wide ? "Model_fob_booth_wide" : "Model_fob_booth");
+                var model = terminal.transform.parent.Find("Model_" + FobBuilder.ModelId(terminal.Facility));
                 var keyboard = Part(model, prefix + "Keyboard");
                 var display = Part(model, prefix + "Display0");
                 float z = keyboard.localPosition.z;
@@ -134,6 +134,55 @@ namespace Deadfall.Tests.PlayMode
                 Assert.IsTrue(_cursor.IsLocked);
                 Assert.AreEqual(z, keyboard.localPosition.z, .001f);
                 Angle(display, -77);
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator EveryFacilityCyclesItsEquipmentAndKeepsGlowAttached()
+        {
+            var built = Build();
+            ProfileService.Profile.OperatorXp = 900000;
+            Time.timeScale = 0;
+            foreach (var terminal in built.Terminals)
+            {
+                var model = terminal.transform.parent.Find("Model_" + FobBuilder.ModelId(terminal.Facility));
+                Assert.IsNotNull(model.GetComponent<InteractGlow>());
+                var rigs = model.Cast<Transform>().Where(t => t.name.StartsWith("Rig")).ToArray();
+                int count = terminal.Facility switch
+                {
+                    FacilityId.Armory => 6,
+                    FacilityId.IntelligenceCenter => 4,
+                    FacilityId.TrainingRange or FacilityId.ResearchLab => 2,
+                    _ => 3
+                };
+                Assert.AreEqual(count, rigs.Length, model.name);
+                var positions = rigs.Select(t => t.localPosition).ToArray();
+                var rotations = rigs.Select(t => t.localRotation).ToArray();
+                var moved = new bool[count];
+                _player.transform.position = terminal.transform.position + terminal.transform.forward * 2;
+                terminal.Interact(_player);
+                Assert.IsTrue(FobPanel.IsOpen);
+                float start = Time.realtimeSinceStartup;
+                while (Time.realtimeSinceStartup - start < 1.95f)
+                {
+                    yield return null;
+                    for (int i = 0; i < count; i++)
+                        moved[i] |= Vector3.Distance(positions[i], rigs[i].localPosition) > .01f ||
+                                    Quaternion.Angle(rotations[i], rigs[i].localRotation) > 2;
+                }
+                FobPanel.Close();
+                yield return new WaitForSecondsRealtime(.85f);
+                for (int i = 0; i < count; i++)
+                {
+                    var part = rigs[i];
+                    Assert.IsTrue(moved[i], part.name);
+                    Assert.Less(Vector3.Distance(positions[i], part.localPosition), .001f, part.name);
+                    Assert.Less(Quaternion.Angle(rotations[i], part.localRotation), .15f, part.name);
+                    var shell = part.Find("Glow shell");
+                    Assert.IsNotNull(shell, part.name);
+                    Assert.AreEqual(part.GetComponent<MeshFilter>().sharedMesh.subMeshCount,
+                        shell.GetComponent<MeshRenderer>().sharedMaterials.Length);
+                }
             }
         }
 

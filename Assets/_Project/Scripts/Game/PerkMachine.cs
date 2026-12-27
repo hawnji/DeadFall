@@ -83,34 +83,38 @@ namespace Deadfall.Game
             m.Perk = perk;
             StationLabels.Add(root.transform, NameOf(perk), ColorOf(perk), 2.7f);
             Color tint = ColorOf(perk);
-            Color body = Color.Lerp(tint, new Color(0.12f, 0.12f, 0.13f), 0.55f);
-            Color trim = new Color(0.16f, 0.17f, 0.18f);
-            Part(root.transform, new Vector3(0f, 0.95f, 0f), new Vector3(0.84f, 1.9f, 0.6f), body, true);                    // cabinet (solid)
-            Part(root.transform, new Vector3(0f, 0.04f, 0.02f), new Vector3(0.9f, 0.08f, 0.64f), trim, false);               // plinth
-            Part(root.transform, new Vector3(0f, 1.94f, 0.02f), new Vector3(0.9f, 0.1f, 0.64f), trim, false);                // cap
-            // Lit sign across the top and a glass front with a glowing core behind it.
-            Renderer sign = Part(root.transform, new Vector3(0f, 1.72f, 0.302f), new Vector3(0.7f, 0.2f, 0.01f), Color.white, false);
-            sign.sharedMaterial = RuntimeMaterials.CreateEmissive(tint, 1.8f);
-            Part(root.transform, new Vector3(0f, 1.15f, 0.301f), new Vector3(0.6f, 0.62f, 0.01f), new Color(0.05f, 0.06f, 0.07f), false);
-            GameObject core = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
-            core.transform.SetParent(root.transform, false);
-            core.transform.localPosition = new Vector3(0f, 1.15f, 0.27f);
-            core.transform.localScale = new Vector3(0.18f, 0.22f, 0.18f);
-            core.GetComponent<Renderer>().sharedMaterial = RuntimeMaterials.CreateEmissive(tint, 2.2f);
-            Destroy(core.GetComponent<Collider>());
-            // Coin slot and dispense tray.
-            Part(root.transform, new Vector3(0.26f, 0.72f, 0.305f), new Vector3(0.08f, 0.14f, 0.02f), new Color(0.75f, 0.6f, 0.25f), false);
-            Part(root.transform, new Vector3(0f, 0.42f, 0.31f), new Vector3(0.5f, 0.16f, 0.04f), trim, false);
+            var motion = StationMotion.Install(root, StationMotion.PerkId(perk), new Vector3(0, .95f, 0), new Vector3(.84f, 1.9f, .6f));
+            if (!motion)
+            {
+                Color body = Color.Lerp(tint, new Color(0.12f, 0.12f, 0.13f), 0.55f);
+                Color trim = new Color(0.16f, 0.17f, 0.18f);
+                Part(root.transform, new Vector3(0f, 0.95f, 0f), new Vector3(0.84f, 1.9f, 0.6f), body, true);                    // cabinet (solid)
+                Part(root.transform, new Vector3(0f, 0.04f, 0.02f), new Vector3(0.9f, 0.08f, 0.64f), trim, false);               // plinth
+                Part(root.transform, new Vector3(0f, 1.94f, 0.02f), new Vector3(0.9f, 0.1f, 0.64f), trim, false);                // cap
+                // Lit sign across the top and a glass front with a glowing core behind it.
+                Renderer sign = Part(root.transform, new Vector3(0f, 1.72f, 0.302f), new Vector3(0.7f, 0.2f, 0.01f), Color.white, false);
+                sign.sharedMaterial = RuntimeMaterials.CreateEmissive(tint, 1.8f);
+                Part(root.transform, new Vector3(0f, 1.15f, 0.301f), new Vector3(0.6f, 0.62f, 0.01f), new Color(0.05f, 0.06f, 0.07f), false);
+                GameObject core = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+                core.transform.SetParent(root.transform, false);
+                core.transform.localPosition = new Vector3(0f, 1.15f, 0.27f);
+                core.transform.localScale = new Vector3(0.18f, 0.22f, 0.18f);
+                core.GetComponent<Renderer>().sharedMaterial = RuntimeMaterials.CreateEmissive(tint, 2.2f);
+                Destroy(core.GetComponent<Collider>());
+                // Coin slot and dispense tray.
+                Part(root.transform, new Vector3(0.26f, 0.72f, 0.305f), new Vector3(0.08f, 0.14f, 0.02f), new Color(0.75f, 0.6f, 0.25f), false);
+                Part(root.transform, new Vector3(0f, 0.42f, 0.31f), new Vector3(0.5f, 0.16f, 0.04f), trim, false);
+            }
             var lightGo = new GameObject("Glow");
             lightGo.transform.SetParent(root.transform, false);
             lightGo.transform.localPosition = new Vector3(0f, 1.5f, 0.7f);
             Light light = lightGo.AddComponent<Light>();
             light.type = LightType.Point;
             light.range = 3.5f;
-            light.intensity = 1f;
+            light.intensity = motion ? .14f : 1f;
             light.color = Color.Lerp(tint, Color.white, 0.3f);
             light.shadows = LightShadows.None;
-            InteractGlow.Add(root, InteractGlow.PowerUps, () => Running);
+            InteractGlow.Add(root, InteractGlow.PowerUps, () => Running, detailed: motion);
             return m;
         }
 

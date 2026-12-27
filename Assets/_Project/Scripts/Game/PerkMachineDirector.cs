@@ -335,6 +335,7 @@ namespace Deadfall.Game
                 economy.Notify(who, "Not enough Field Credits");
                 return;
             }
+            MapSession.Current?.StationPurchased(StationUse.Perk, index);
             GameAudio.Play(SfxId.UiConfirm, m.transform.position + Vector3.up * 1.4f);
             if (_session == null || who == _session.LocalClientId) { GrantLocal(m.Perk); return; }
             using (var w = new FastBufferWriter(4, Allocator.Temp))
@@ -358,6 +359,7 @@ namespace Deadfall.Game
             }
             WeaponMods up = LootRules.Upgrade(_forgeRng, mods, def.Category, def.ContentId);
             economy.GiveWeapon(who, def, up);
+            MapSession.Current?.StationPurchased(StationUse.Forge);
             GameAudio.Play(SfxId.Explosion, _forge.transform.position + Vector3.up * 1.1f, 0.35f);
         }
 
@@ -378,6 +380,7 @@ namespace Deadfall.Game
                 return;
             }
             economy.GiveRefit(who, def, next);
+            MapSession.Current?.StationPurchased(StationUse.Bench);
             GameAudio.Play(SfxId.UiConfirm, _bench.transform.position + Vector3.up * 1.1f);
         }
 

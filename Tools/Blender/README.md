@@ -6,7 +6,22 @@ Copy the exported FBXs into `Assets/_Project/Resources/Models` keeping their met
 The Blender scene uses metres. The export normalizes fitted models to match the map boxes.
 Keep their pivot names and the wall mounts' rear origins intact.
 
-Build the FOB booths and supply cache with Blender 5.2 using
+Build the seven live FOB facilities and nine purchase stations with Blender 5.2 on Windows.
+Both exporters use Bahnschrift and existing game models. Run them after generating the
+weapons, infected, engineering equipment and objectives.
+
+```powershell
+blender -b --factory-startup --python-exit-code 1 -P Tools/Blender/facilities.py -- Temp/Facilities
+blender -b --factory-startup --python-exit-code 1 -P Tools/Blender/purchase_stations.py -- Temp/Stations
+```
+
+Copy the generated FBXs into `Assets/_Project/Resources/Models`, preserving their metadata.
+Keep pivot order in sync with `FacilityMotion` and keep the booth keyboard, display and
+shutter prefixes intact. Run `HalcyonIntegrationTests` and `StationIntegrationTests`
+after reimporting. For co-op, verify that multiple players can use the same desk,
+only the local menu opens, and the desk retracts when the last user leaves.
+
+Build the legacy booth shells and supply cache with Blender 5.2 using
 `blender -b --factory-startup -P Tools/Blender/halcyon.py -- Temp/Halcyon`.
 Copy the three FBXs to `Assets/_Project/Resources/Models`, keeping their metadata.
 Use `fob_booth_wide.fbx` as the destination for the 9 m `fob_booth_fit.fbx`.
@@ -144,7 +159,8 @@ characters with real animation clips, built by the "rigged zombies" section of `
 |---|---|
 | `enemy_standard`, `enemy_lean`, `enemy_plated`, `enemy_crawler`, `enemy_bloated`, `enemy_spitter`, `enemy_alpha`, `enemy_specimen` | `Enemy` (one per `EnemyBodyType`) |
 | `player_body`, `player_head` | `RemotePlayerProxy` (co-op teammates; the head and arms pitch with aim, and the game adds the model of the weapon they hold) |
-| `fob_booth`, `fob_booth_wide` | `FobBuilder` facility booths (Command Center is the wide one) |
+| `fob_armory`, `fob_research`, `fob_engineering`, `fob_intel`, `fob_training`, `fob_trophy`, `fob_command` | `FobBuilder` facilities and `FacilityMotion` pivots |
+| `station_*` | Nine purchase stations with `StationMotion` pivots |
 | `fob_transport`, `fob_crates` | `FobBuilder` hangar props |
 | `prop_crate`, `prop_locker`, `prop_column`, `prop_partition` | `MapBuilder` room props |
 | `prop_lab_bench`, `prop_tank`, `prop_server_rack`, `prop_shelf`, `prop_table`, `prop_planter`, `prop_desk`, `prop_generator` | `MapBuilder.Dressing` themed furniture (fit models on collider boxes) |

@@ -171,6 +171,7 @@ namespace Deadfall.Tests.PlayMode
             var root = PlayModeTestUtil.Track(new GameObject("Shop"));
             root.AddComponent<EnemyManager>(); // WaveManager otherwise creates a persistent singleton.
             var waves = root.AddComponent<WaveManager>();
+            var squad = root.AddComponent<SquadLife>();
             root.AddComponent<RunEconomy>();
             var ammo = root.AddComponent<AmmoStationDirector>();
             var perks = root.AddComponent<PerkMachineDirector>();
@@ -183,12 +184,16 @@ namespace Deadfall.Tests.PlayMode
             int host = waves.LocalCredits;
             void Check(Transform station, System.Action buy)
             {
+                var motion = station.GetComponent<StationMotion>();
+                Assert.IsFalse(motion.Cycling);
                 int before = waves.CreditsOf(3);
                 buyer.transform.position = station.position + Vector3.right * 10;
                 buy();
                 Assert.AreEqual(before, waves.CreditsOf(3));
+                Assert.IsFalse(motion.Cycling, "Rejected purchase should leave the machine idle");
                 buyer.transform.position = station.position + Vector3.forward;
                 buy();
+                Assert.IsTrue(motion.Cycling, station.name);
                 Assert.Less(waves.CreditsOf(3), before, station.name);
                 Assert.AreEqual(host, waves.LocalCredits);
             }
@@ -200,10 +205,15 @@ namespace Deadfall.Tests.PlayMode
                 .Invoke(perks, new object[] { 3UL, gun, mods, next }));
             Check(perks.Forge.transform, () => typeof(PerkMachineDirector).GetMethod("HandleForge", Private)
                 .Invoke(perks, new object[] { 3UL, gun, mods }));
-            Check(perks.Machines[0].transform, () => typeof(PerkMachineDirector).GetMethod("HandleBuy", Private)
-                .Invoke(perks, new object[] { 3UL, 0 }));
+            foreach (var perk in perks.Machines)
+                Check(perk.transform, () => typeof(PerkMachineDirector).GetMethod("HandleBuy", Private)
+                    .Invoke(perks, new object[] { 3UL, perk.Index }));
             Check(ammo.Stations[0].transform, () => typeof(AmmoStationDirector).GetMethod("HandleUse", Private)
                 .Invoke(ammo, new object[] { 3UL, 0 }));
+            int kits = squad.Kits;
+            Check(ammo.Stations[0].GetComponentInChildren<SyringeDispenser>().transform,
+                () => typeof(AmmoStationDirector).GetMethod("HandleSyringe", Private).Invoke(ammo, new object[] { 3UL, 0 }));
+            Assert.AreEqual(kits + 1, squad.Kits);
         }
 
         [Test]

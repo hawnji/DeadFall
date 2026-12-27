@@ -44,6 +44,8 @@ namespace Deadfall.Net
         public bool IsActive => Role != SessionRole.Offline;
         public bool IsHost => Role == SessionRole.Host;
         /// <summary>True for a joined client that has finished connecting (not the host).</summary>
+        // Shared time base for short visual effects, including a client's interpolation delay.
+        public double HostTime => _network != null && _network.IsListening ? _network.ServerTime.Time : Time.timeAsDouble;
         public bool IsConnectedClient => Role == SessionRole.Client && _clientConnected;
         /// <summary>True while a client is still trying to reach the host.</summary>
         public bool IsConnecting => Role == SessionRole.Client && !_clientConnected;

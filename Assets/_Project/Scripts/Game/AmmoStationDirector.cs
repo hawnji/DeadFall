@@ -167,6 +167,7 @@ namespace Deadfall.Game
                 return;
             }
             economy.GiveAmmo(who);
+            MapSession.Current?.StationPurchased(StationUse.Ammo, index);
             GameAudio.Play(SfxId.Reload, at + Vector3.up * 1.4f);
         }
 
@@ -191,6 +192,7 @@ namespace Deadfall.Game
                 return;
             }
             squad.HostAddKit();
+            MapSession.Current?.StationPurchased(StationUse.Syringe, index);
             GameAudio.Play(SfxId.Pickup, at + Vector3.up * 1.4f);
         }
     }
