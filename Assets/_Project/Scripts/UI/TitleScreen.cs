@@ -202,6 +202,8 @@ namespace Deadfall.UI
 
         // ------------------------------------------------------------------------------------------ drawing
 
+        private string _displayName = "";
+
         private void OnGUI()
         {
             float now = Time.unscaledTime;
@@ -222,6 +224,21 @@ namespace Deadfall.UI
             GUI.skin = HudKit.Skin;
             GUI.depth = -50;
             float w = HudKit.W, h = HudKit.H;
+
+            if (PlayerNames.Local.Length == 0)
+            {
+                Rect c = HudKit.Window(480f, 238f, "CHOOSE YOUR CALLSIGN");
+                HudKit.Label(new Rect(c.x, c.y, c.width, 28f), "Your squad will see this name in co-op.", 16, HudKit.Text);
+                _displayName = GUI.TextField(new Rect(c.x, c.y + 38f, c.width, 40f), _displayName, PlayerNames.Limit);
+                if (HudKit.Button(new Rect(c.x, c.y + 96f, c.width, 40f), "Continue", on: true,
+                    enabled: PlayerNames.Clean(_displayName).Length > 0))
+                {
+                    PlayerNames.Save(_displayName);
+                    GUI.FocusControl(null);
+                }
+                HudKit.End();
+                return;
+            }
 
             // Darken the left side for the menu and edge the whole frame in a dim red.
             const int strips = 24;

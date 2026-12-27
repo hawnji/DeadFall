@@ -545,7 +545,7 @@ namespace Deadfall.DebugTools
             Deadfall.Core.HudKit.Begin();
             Vector2 p = Deadfall.Core.HudKit.FromScreen(sp);
             float fade = Mathf.Clamp01((60f - sp.z) / 15f);
-            string label = $"PLAYER {ClientId}{(cls != null ? "  ·  " + cls.DisplayName.ToUpperInvariant() : "")}";
+            string label = $"{Deadfall.Net.PlayerNames.For(ClientId)}{(cls != null ? "  ·  " + cls.DisplayName.ToUpperInvariant() : "")}";
             Color c = cls != null ? cls.Color : Color.white;
             string state = Disconnected ? $"  ·  RECONNECTING {Mathf.CeilToInt(GhostSecondsLeft)}s" : _dead ? "  ·  OUT" : _downed ? "  ·  DOWN" : "";
             bool bad = _dead || _downed;

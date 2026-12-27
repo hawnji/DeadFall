@@ -103,6 +103,17 @@ namespace Deadfall.Game
             return _positions;
         }
 
+        internal void ApplyLayout(BuiltMap map, List<Pose> stations)
+        {
+            Clear();
+            _builtFor = map;
+            foreach (var pose in stations)
+            {
+                _stations.Add(AmmoStation.Create(map.Root, _stations.Count, pose.position, pose.rotation.eulerAngles.y));
+                _positions.Add(pose.position);
+            }
+        }
+
         /// <summary>The local player pressed F on station <paramref name="index"/>.</summary>
         public void RequestUse(int index)
         {

@@ -27,7 +27,7 @@ namespace Deadfall.Rules.Encounters
         RunFailed = 1 << 4,
         /// <summary>Stragglers are still alive after the regroup and another timeout: the engine should remove the rest (bosses excepted).</summary>
         CullStragglers = 1 << 5,
-        /// <summary>Stragglers have gone too long without a kill: the engine should move them near the squad (bosses excepted).</summary>
+        /// <summary>Stragglers have gone too long without a kill: the engine should move them near the squad if stranded.</summary>
         RegroupStragglers = 1 << 6,
     }
 
@@ -40,8 +40,8 @@ namespace Deadfall.Rules.Encounters
         /// <summary>Clearing this surge wins the run. 0 or less means endless.</summary>
         public int FinalSurge = 20;
         /// <summary>
-        /// Deadlock guard: once everything has spawned, if enemies are still alive but nobody has died for this
-        /// long (stuck behind geometry, lost off the NavMesh), the leftovers are removed so the run can go on.
+        /// After this long without a kill, regroup stalled enemies. Only cull leftovers
+        /// after spawning finishes or the hard time limit expires.
         /// </summary>
         public float StragglerTimeoutSeconds = 40f;
         /// <summary>Same guard for the spawning side: a surge that cannot finish spawning ends after this long.</summary>
@@ -60,6 +60,7 @@ namespace Deadfall.Rules.Encounters
         public double Now;
         /// <summary>The spawn director has spawned (or given up on) every enemy in the current plan.</summary>
         public bool AllSpawned;
+        public bool QueueBlocked;
         /// <summary>Enemies from the current surge still alive.</summary>
         public int Alive;
         /// <summary>At least one player is alive. When this is false during a run, the run fails.</summary>
@@ -169,9 +170,10 @@ namespace Deadfall.Rules.Encounters
                     var events = SurgeRunEvents.None;
                     if (!_culled && input.Alive > 0)
                     {
-                        bool stalled = input.AllSpawned && now - _lastKill >= _s.StragglerTimeoutSeconds;
+                        // A full concurrency slot can block the queue before the last spawn.
+                        bool stalled = (input.AllSpawned || input.QueueBlocked) && now - _lastKill >= _s.StragglerTimeoutSeconds;
                         bool tooLong = now - _surgeStarted >= _s.MaxSurgeSeconds;
-                        if (stalled && !_regrouped && !tooLong)
+                        if (stalled && (!_regrouped || !input.AllSpawned) && !tooLong)
                         {
                             // First stall: bring them to the squad and give it another timeout to kill them.
                             _regrouped = true;
@@ -181,7 +183,10 @@ namespace Deadfall.Rules.Encounters
                         else if (stalled || tooLong)
                         {
                             // Still stuck after the regroup (or the surge ran far too long): last resort.
-                            _culled = true;
+                            _culled = input.AllSpawned;
+                            _lastKill = now;
+                            _surgeStarted = now;
+                            _regrouped = false;
                             events |= SurgeRunEvents.CullStragglers;
                         }
                     }

@@ -251,7 +251,7 @@ namespace Deadfall.Game
 
         private ulong LocalId => _session != null ? _session.LocalClientId : 0UL;
 
-        private string NameOf(ulong id) => id == LocalId ? "You" : $"Player {id}";
+        private string NameOf(ulong id) => id == LocalId ? "You" : PlayerNames.For(id);
 
         /// <summary>Draws the stats table in <paramref name="area"/> and returns the height used.</summary>
         public float DrawTable(Rect area, bool showCredits)

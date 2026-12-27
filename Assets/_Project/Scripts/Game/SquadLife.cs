@@ -190,10 +190,10 @@ namespace Deadfall.Game
 
         private static void Announce(ulong id, LifeState from, LifeState to)
         {
-            if (to == LifeState.Downed) RunToasts.Show($"Player {id} is down. Hold F near them to revive", HudKit.Bad, 4f);
-            else if (to == LifeState.Eliminated) RunToasts.Show($"Player {id} bled out. Back after this surge", HudKit.Warn, 4f);
-            else if (from == LifeState.Downed) RunToasts.Show($"Player {id} is back up", HudKit.Good);
-            else if (from == LifeState.Eliminated) RunToasts.Show($"Player {id} has returned", HudKit.Good);
+            if (to == LifeState.Downed) RunToasts.Show($"{PlayerNames.For(id)} is down. Hold F near them to revive", HudKit.Bad, 4f);
+            else if (to == LifeState.Eliminated) RunToasts.Show($"{PlayerNames.For(id)} bled out. Back after this surge", HudKit.Warn, 4f);
+            else if (from == LifeState.Downed) RunToasts.Show($"{PlayerNames.For(id)} is back up", HudKit.Good);
+            else if (from == LifeState.Eliminated) RunToasts.Show($"{PlayerNames.For(id)} has returned", HudKit.Good);
         }
 
         private void OnLocalDowned(PlayerDowned e)
@@ -253,7 +253,7 @@ namespace Deadfall.Game
                     w.WriteValueSafe((byte)Kits);
                     _session.SendToClient(MsgKitOk, clientId, w, NetworkDelivery.ReliableSequenced);
                 }
-                RunToasts.Show($"Player {clientId} used a self-revive kit  ·  {Kits} left", HudKit.Info);
+                RunToasts.Show($"{PlayerNames.For(clientId)} used a self-revive kit  ·  {Kits} left", HudKit.Info);
             }
         }
 
@@ -370,7 +370,7 @@ namespace Deadfall.Game
             {
                 _revivingMe.Clear();
                 if (_health.ReviveFromDown(DownedRules.ReviveHealthFraction, selfRevive: false))
-                    RunToasts.Show($"Player {reviverId} revived you", HudKit.Good);
+                    RunToasts.Show($"{PlayerNames.For(reviverId)} revived you", HudKit.Good);
                 return;
             }
             using (var w = new FastBufferWriter(16, Allocator.Temp))
@@ -387,7 +387,7 @@ namespace Deadfall.Game
             r.ReadValueSafe(out ulong reviver);
             _revivingMe.Clear();
             if (_health.ReviveFromDown(DownedRules.ReviveHealthFraction, selfRevive: false))
-                RunToasts.Show(reviver == _session.LocalClientId ? "Revived" : $"Player {reviver} revived you", HudKit.Good);
+                RunToasts.Show(reviver == _session.LocalClientId ? "Revived" : $"{PlayerNames.For(reviver)} revived you", HudKit.Good);
         }
 
         // ---------------------------------------------------------------- run flow and returns (D-02)

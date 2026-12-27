@@ -63,6 +63,7 @@ namespace Deadfall.Game
         private WaveManager _waves;
         private Transform _lootRoot;
         private ulong _pendingSeed;
+        private StationLayout _pendingStations;
         private int _pendingOpen;
 
         public static MapSession Current { get; private set; }
@@ -223,12 +224,13 @@ namespace Deadfall.Game
             // A client applies what the host sent with the map message.
             if (!IsAuthority && _pendingSeed == seed)
             {
+                _pendingStations?.Apply(Map);
                 foreach (int c in _pendingPanels) BreakPanel(c, false);
                 _pendingPanels.Clear();
                 ApplyPendingState();
             }
-            if (_session != null && _session.IsHost) SendMap(ulong.MaxValue);
             MapBuilt?.Invoke(Map);
+            if (_session != null && _session.IsHost) SendMap(ulong.MaxValue);
             return Map;
         }
 
@@ -633,12 +635,13 @@ namespace Deadfall.Game
             var broken = new List<int>();
             if (Map != null)
                 foreach (SecretPanel p in Map.SecretPanels) if (p != null && p.IsBroken) broken.Add(p.ConnectionIndex);
-            using (var w = new FastBufferWriter(16 + broken.Count * 2, Allocator.Temp))
+            using (var w = new FastBufferWriter(512 + broken.Count * 2, Allocator.Temp))
             {
                 w.WriteValueSafe(Seed);
                 w.WriteValueSafe((byte)OpenSectors);
                 w.WriteValueSafe((byte)broken.Count);
                 foreach (int c in broken) w.WriteValueSafe((ushort)c);
+                if (Map != null) StationLayout.Write(w, Map);
                 if (onlyTo == ulong.MaxValue) _session.SendToRemoteClients(MsgMap, w, NetworkDelivery.ReliableSequenced);
                 else _session.SendToClient(MsgMap, onlyTo, w, NetworkDelivery.ReliableSequenced);
             }
@@ -657,7 +660,7 @@ namespace Deadfall.Game
 
         private void OnMapMessage(ulong sender, FastBufferReader r)
         {
-            if (_session.Role != SessionRole.Client) return;
+            if (_session.Role != SessionRole.Client || sender != NetworkManager.ServerClientId) return;
             r.ReadValueSafe(out ulong seed);
             r.ReadValueSafe(out byte open);
             r.ReadValueSafe(out byte brokenCount);
@@ -668,10 +671,12 @@ namespace Deadfall.Game
                 _pendingPanels.Add(c);
             }
             _pendingSeed = seed;
+            _pendingStations = seed != 0 && r.Position < r.Length ? StationLayout.Read(r) : null;
             _pendingOpen = Mathf.Max(1, (int)open);
             if (seed == Seed && Map != null)
             {
                 // Same map already built: just catch up.
+                _pendingStations?.Apply(Map);
                 foreach (int c in _pendingPanels) BreakPanel(c, false);
                 return;
             }

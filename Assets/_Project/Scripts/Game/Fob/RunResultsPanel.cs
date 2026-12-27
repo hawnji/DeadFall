@@ -16,6 +16,7 @@ namespace Deadfall.Game
         private const string ModalId = "run_results";
         private static bool _show;
         private static RunResult _result;
+        private static string _failure;
         private static RunSummary _summary;
         private static bool _aborted;
 
@@ -30,6 +31,7 @@ namespace Deadfall.Game
         public static void Show(RunResult result, RunSummary summary, bool aborted)
         {
             _result = result;
+            _failure = result.Won || aborted ? null : Deadfall.Encounters.WaveManager.Current?.FailureReason;
             _summary = summary;
             _aborted = aborted;
             _show = true;
@@ -82,12 +84,17 @@ namespace Deadfall.Game
             HudKit.Begin();
             GUI.depth = -30;
             bool gauntlet = _result.Gauntlet;
-            string head = _result.Won ? (_result.Operation ? "OPERATION COMPLETE" : gauntlet ? "GAUNTLET CLEARED" : _result.Escort ? "CART DELIVERED" : "DEPLOYMENT COMPLETE") : _aborted ? "DEPLOYMENT ABORTED" : "SQUAD WIPED";
+            string head = _result.Won ? (_result.Operation ? "OPERATION COMPLETE" : gauntlet ? "GAUNTLET CLEARED" : _result.Escort ? "CART DELIVERED" : "DEPLOYMENT COMPLETE") : _aborted ? "DEPLOYMENT ABORTED" : _failure != null ? "MISSION FAILED" : "SQUAD WIPED";
             Color hc = _result.Won ? HudKit.Good : HudKit.Bad;
             RunStatsDirector stats = RunStatsDirector.Current;
             int statRows = stats != null ? stats.RowCount : 0;
             float squadH = statRows > 0 ? 54f + statRows * 30f : 0f;
-            Rect c = HudKit.Window(660f, 560f + squadH + (gauntlet ? 28f : 0f), head, null, hc);
+            Rect c = HudKit.Window(660f, 560f + squadH + (gauntlet ? 28f : 0f) + (_failure != null ? 30f : 0f), head, null, hc);
+            if (_failure != null)
+            {
+                HudKit.Label(new Rect(c.x, c.y, c.width, 24f), _failure, 16, HudKit.Text);
+                c.yMin += 30f;
+            }
 
             // Stat tiles.
             // Gauntlet swaps the objectives tile for the clear time.

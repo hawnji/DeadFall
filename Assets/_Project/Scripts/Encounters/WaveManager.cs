@@ -287,6 +287,13 @@ namespace Deadfall.Encounters
 
         private string _completeSubtitle;
         private string _failSubtitle;
+        public string FailureReason => _failSubtitle;
+
+        private void LogFailure()
+        {
+            SquadMembers.Count(out int alive, out int down, out int outOfPlay);
+            GameLog.Info("Waves", $"Run ended, seed {_seed}, surge {_run.Surge}: {_failSubtitle ?? "squad wiped"} (alive {alive}, down {down}, eliminated {outOfPlay}).");
+        }
 
         /// <summary>Host/offline: ends the run as a loss now (Operations: a required objective failed).</summary>
         public void FailRun(string subtitle)
@@ -296,6 +303,7 @@ namespace Deadfall.Encounters
             _director.KillAll();
             _run.Fail();
             _failSubtitle = string.IsNullOrEmpty(subtitle) ? "A required objective failed" : subtitle;
+            LogFailure();
             SyncFromRun();
         }
 
@@ -387,8 +395,9 @@ namespace Deadfall.Encounters
             {
                 Now = now,
                 AllSpawned = _director.AllSpawned,
+                QueueBlocked = _director.QueueBlocked,
                 Alive = _director.Alive,
-                AnyPlayerAlive = AnyPlayerAlive() || (SquadCanRecover != null && SquadCanRecover()),
+                AnyPlayerAlive = SquadCanRecover != null && SquadMembers.All.Count > 0 ? SquadCanRecover() : AnyPlayerAlive(),
                 AllReady = AllReady(),
             });
             if (events != SurgeRunEvents.None) HandleEvents(events, now);
@@ -430,7 +439,7 @@ namespace Deadfall.Encounters
             }
             if ((e & SurgeRunEvents.RegroupStragglers) != 0)
             {
-                int moved = _director.RegroupStragglers();
+                int moved = _director.RegroupStragglers(unreachableOnly: !_director.AllSpawned);
                 GameLog.Info("Waves", $"No kills for {_runSettings.StragglerTimeoutSeconds:0} s: moved {moved} of {_director.Alive} stragglers near the squad.");
             }
             if ((e & SurgeRunEvents.CullStragglers) != 0)
@@ -448,6 +457,7 @@ namespace Deadfall.Encounters
             if ((e & SurgeRunEvents.LullStarted) != 0) _ready.Clear();
             if ((e & SurgeRunEvents.RunFailed) != 0)
             {
+                LogFailure();
                 // Squad wiped: clear the horde as FailRun does. Left alive, it kept killing a player who got back up
                 // after the results (the hub's auto-respawn), over and over, most noticeably at the end of Endless.
                 _director.Stop();
@@ -704,7 +714,7 @@ namespace Deadfall.Encounters
         private void SendState(ulong onlyTo)
         {
             double now = Time.timeAsDouble;
-            using (var w = new FastBufferWriter(64 + _credits.All.Count * 12, Allocator.Temp))
+            using (var w = new FastBufferWriter(512 + _credits.All.Count * 12, Allocator.Temp))
             {
                 w.WriteValueSafe((byte)_phase);
                 w.WriteValueSafe((ushort)Mathf.Clamp(_surge, 0, ushort.MaxValue));
@@ -724,6 +734,7 @@ namespace Deadfall.Encounters
                     w.WriteValueSafe(kv.Value);
                 }
                 w.WriteValueSafe((byte)((_endless ? 1 : 0) | (_failSubtitle != null ? 2 : 0) | (_completeSubtitle != null ? 4 : 0) | (_gauntlet ? 8 : 0) | (_escort ? 16 : 0)));
+                if (_failSubtitle != null) w.WriteValueSafe(_failSubtitle.Substring(0, Math.Min(200, _failSubtitle.Length)));
                 if (onlyTo == ulong.MaxValue) _session.SendToRemoteClients(MsgState, w, NetworkDelivery.ReliableSequenced);
                 else _session.SendToClient(MsgState, onlyTo, w, NetworkDelivery.ReliableSequenced);
             }
@@ -731,7 +742,7 @@ namespace Deadfall.Encounters
 
         private void OnStateMessage(ulong sender, FastBufferReader r)
         {
-            if (_session.Role != SessionRole.Client) return;
+            if (_session.Role != SessionRole.Client || sender != NetworkManager.ServerClientId) return;
             r.ReadValueSafe(out byte phase);
             r.ReadValueSafe(out ushort surge);
             r.ReadValueSafe(out byte type);
@@ -753,9 +764,9 @@ namespace Deadfall.Encounters
             _endless = (flags & 1) != 0;
             _gauntlet = (flags & 8) != 0;
             _escort = (flags & 16) != 0;
-            // Clients don't get the host's wording, but the end screen title should still say how the run ended.
             if ((flags & 2) == 0) _failSubtitle = null;
-            else if (_failSubtitle == null) _failSubtitle = _escort ? "The cart was destroyed" : "A required objective failed";
+            else if (r.Position < r.Length) r.ReadValueSafe(out _failSubtitle);
+            else _failSubtitle = _escort ? "The cart was destroyed" : "A required objective failed";
             if ((flags & 4) == 0) _completeSubtitle = null;
             else if (_completeSubtitle == null) _completeSubtitle = _escort ? "The cart made it through" : "Extraction held";
             if (phase > (byte)RunPhase.Failed || type > (byte)SurgeType.Specimen) return;

@@ -82,7 +82,7 @@ namespace Deadfall.Game
                 HudKit.Hex(hex, new Color(HudKit.Glass.r, HudKit.Glass.g, HudKit.Glass.b, 0.95f), c);
                 HudKit.Label(hex, m.ClientId.ToString(), 15, Color.white, TextAnchor.MiddleCenter, head: true);
                 string state = m.Disconnected ? "RECONNECTING" : m.Life == LifeState.Alive ? "" : m.Life == LifeState.Downed ? "DOWN" : "OUT";
-                HudKit.Label(new Rect(r.x + 18f, r.y + 1f, 150f, 20f), $"PLAYER {m.ClientId}", 13, HudKit.Text, TextAnchor.MiddleLeft, head: true);
+                HudKit.Label(new Rect(r.x + 18f, r.y + 1f, 150f, 20f), Deadfall.Net.PlayerNames.For(m.ClientId), 13, HudKit.Text, TextAnchor.MiddleLeft, head: true);
                 HudKit.Label(new Rect(r.x + 90f, r.y + 1f, r.width - 102f, 20f), state, 12, c, TextAnchor.MiddleRight, head: true);
                 float bar = m.Life == LifeState.Downed && !m.Disconnected ? m.BleedOut01 : m.Life == LifeState.Alive ? m.Health01 : 0f;
                 HudKit.Bar(new Rect(r.x + 18f, r.y + 22f, r.width - 30f, 6f), bar, c);

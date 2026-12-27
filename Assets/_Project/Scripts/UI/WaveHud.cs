@@ -165,7 +165,7 @@ namespace Deadfall.UI
                     return $"SURGE {_waves.Surge}{final}{type}";
                 case RunPhase.Reward: return $"SURGE {_waves.Surge} CLEARED";
                 case RunPhase.Complete: return "DEPLOYMENT COMPLETE";
-                case RunPhase.Failed: return "SQUAD WIPED";
+                case RunPhase.Failed: return WaveManager.Current?.FailureReason != null ? "MISSION FAILED" : "SQUAD WIPED";
                 default: return string.Empty;
             }
         }

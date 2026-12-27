@@ -594,7 +594,12 @@ namespace Deadfall.Game
                 bool lost = IsOperation && o.Required;
                 if (o.TimedOut) Say("OUT OF TIME", lost ? $"{o.Title}. The operation is lost" : o.Title);
                 else if (lost) Say("OBJECTIVE FAILED", $"{o.Title}. The operation is lost");
-                if (lost) _failReason = $"{MissionName ?? "Operation"}: {o.Title.ToLowerInvariant()} failed";
+                if (lost)
+                {
+                    if (o.Kind == ObjectiveKind.SealContainers) _failReason = "An unsealed cryo container was destroyed";
+                    else if (o.TimedOut) _failReason = $"Time ran out to {o.Title.ToLowerInvariant()}";
+                    else _failReason = $"{MissionName ?? "Operation"}: {o.Title.ToLowerInvariant()} failed";
+                }
             }
             if (o.Kind == ObjectiveKind.Keycard) HasKeycard = false;
             RemovePropsOf(o.Id, o.Status == ObjectiveStatus.Failed);

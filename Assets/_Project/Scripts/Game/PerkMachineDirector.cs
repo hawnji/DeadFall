@@ -154,6 +154,28 @@ namespace Deadfall.Game
             return _positions;
         }
 
+        internal void ApplyLayout(BuiltMap map, StationLayout layout)
+        {
+            Clear();
+            _builtFor = map;
+            _positions.AddRange(layout.Ammo.ConvertAll(p => p.position));
+            foreach (var (kind, pose) in layout.Perks)
+            {
+                _machines.Add(PerkMachine.Create(map.Root, _machines.Count, kind, pose.position, pose.rotation.eulerAngles.y));
+                _positions.Add(pose.position);
+            }
+            if (layout.Forge is Pose forge)
+            {
+                _forge = WeaponForge.Create(map.Root, forge.position, forge.rotation.eulerAngles.y);
+                _positions.Add(forge.position);
+            }
+            if (layout.Bench is Pose bench)
+            {
+                _bench = ModBench.Create(map.Root, bench.position, bench.rotation.eulerAngles.y);
+                _positions.Add(bench.position);
+            }
+        }
+
         private bool TryPlace(BuiltMap map, int sector, WallPlacement.Shape shape, DeterministicRandom rng, List<int> rooms, out Vector3 pos, out float yaw)
         {
             pos = default;

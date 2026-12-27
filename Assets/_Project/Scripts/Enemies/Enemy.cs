@@ -718,7 +718,7 @@ namespace Deadfall.Enemies
             _dodgeRemaining = _dodgeLean = 0f;
             _nextDodgeRollAt = _nextDodgeAt = 0.0;
             _target = null;
-            HomeBlocker = null;
+            ClearSpawnReferences();
             _targetDistance = 0f;
             _ventStage = 0;
             _onVentTravel = null;
@@ -811,8 +811,16 @@ namespace Deadfall.Enemies
         // Scene teardown can destroy active enemies without returning them to the pool.
         private void OnDestroy() => Hostiles.Unregister(this);
 
+        private void ClearSpawnReferences()
+        {
+            _homeBlocker = _closet = null;
+            _closetStuckSince = -1.0;
+            _target = null;
+        }
+
         internal void Deactivate()
         {
+            ClearSpawnReferences();
             Hostiles.Unregister(this);
             if (_agent.enabled && _agent.isOnNavMesh) _agent.ResetPath();
             gameObject.SetActive(false);
@@ -1021,6 +1029,9 @@ namespace Deadfall.Enemies
 
         internal void Tick(double now, float dt, bool perceive)
         {
+            // Interface references bypass Unity's destroyed-object null check.
+            if (_closet is UnityEngine.Object frame && !frame) ClearSpawnReferences();
+            if (_target is UnityEngine.Object targetObject && !targetObject) _target = null;
             if (!IsAlive)
             {
                 if (_explodePending)

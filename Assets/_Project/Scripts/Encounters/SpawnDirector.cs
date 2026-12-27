@@ -6,6 +6,7 @@ using Deadfall.Rules.Combat;
 using Deadfall.Rules.Common;
 using Deadfall.Rules.Encounters;
 using UnityEngine;
+using UnityEngine.AI;
 
 namespace Deadfall.Encounters
 {
@@ -65,6 +66,7 @@ namespace Deadfall.Encounters
         public IReadOnlyList<SpawnPoint> Points => _points;
         public int GroupCount => _groups.Count;
         public int Alive => _alive.Count;
+        public bool QueueBlocked { get; private set; }
         public bool AllSpawned => _plan == null || _next >= _plan.Spawns.Count;
         /// <summary>Enemies of this surge not yet dead: still to spawn plus alive.</summary>
         public int Remaining => (_plan == null ? 0 : Mathf.Max(0, _plan.Spawns.Count - _next)) + _alive.Count;
@@ -117,6 +119,8 @@ namespace Deadfall.Encounters
             _groupCursor = 0;
             Skipped = 0;
             _nextSpawnAt = now;
+            QueueBlocked = false;
+            _lastTailCount = 0;
             _pairPoint = -1;
             for (int i = 0; i < _busyUntil.Count; i++) _busyUntil[i] = 0.0;
             _rng = new DeterministicRandom(seed ^ ((ulong)plan.Surge * 0xD1B54A32D192ED03UL));
@@ -162,42 +166,62 @@ namespace Deadfall.Encounters
             _cullBuffer.Clear();
         }
 
-        private static readonly List<Vector3> Anchors = new List<Vector3>(4);
+        private readonly List<Vector3> Anchors = new List<Vector3>(4);
+        private double _checkPathsAt;
+        private int _lastTailCount;
+
+        private bool CanReachSquad(Enemy enemy, NavMeshPath path)
+        {
+            if (!NavMesh.SamplePosition(enemy.transform.position, out var start, 1f, NavMesh.AllAreas)) return false;
+            foreach (var anchor in Anchors)
+                if (NavMesh.CalculatePath(start.position, anchor, NavMesh.AllAreas, path)
+                    && path.status == NavMeshPathStatus.PathComplete) return true;
+            return false;
+        }
 
         /// <summary>
-        /// Moves this surge's leftovers (bosses excepted) to reachable NavMesh spots 12-22 m from a random living player, so a
-        /// stuck straggler comes to the squad instead of being culled. Returns how many moved.
+        /// Finds reachable positions near living players. Never move a boss with a valid path,
+        /// or pull an enemy away from a player already fighting it.
         /// </summary>
-        public int RegroupStragglers()
+        public int RegroupStragglers(bool unreachableOnly = false)
         {
             Anchors.Clear();
             IReadOnlyList<ISquadMember> squad = SquadMembers.All;
             for (int i = 0; i < squad.Count; i++)
             {
                 ISquadMember m = squad[i];
-                if (m != null && m.Body != null && !m.Disconnected && m.Life == LifeState.Alive) Anchors.Add(m.Body.position);
+                if (m == null || (m is UnityEngine.Object o && !o) || m.Disconnected || m.Life != LifeState.Alive || !m.Body) continue;
+                if (NavMesh.SamplePosition(m.Body.position, out var floor, 2f, NavMesh.AllAreas)) Anchors.Add(floor.position);
             }
             if (Anchors.Count == 0) return 0;
-            var path = new UnityEngine.AI.NavMeshPath();
+            var path = new NavMeshPath();
             int moved = 0;
             _cullBuffer.Clear();
             _cullBuffer.AddRange(_alive);
             foreach (Enemy e in _cullBuffer)
             {
-                if (e == null || !e.IsAlive || (e.Definition != null && e.Definition.IsBoss)) continue;
-                Vector3 anchor = Anchors[Random.Range(0, Anchors.Count)];
-                for (int t = 0; t < 10; t++)
+                if (e == null || !e.IsAlive) continue;
+                if ((unreachableOnly || (e.Definition != null && e.Definition.IsBoss)) && CanReachSquad(e, path)) continue;
+                bool nearby = false;
+                foreach (var p in Anchors)
+                    if ((p - e.transform.position).sqrMagnitude < 25f && CanReachSquad(e, path)) { nearby = true; break; }
+                if (nearby) continue;
+                int first = Random.Range(0, Anchors.Count);
+                for (int t = 0; t < 32; t++)
                 {
-                    float a = Random.value * Mathf.PI * 2f, d = Random.Range(12f, 22f);
+                    Vector3 anchor = Anchors[(first + t) % Anchors.Count];
+                    float a = Random.value * Mathf.PI * 2f;
+                    float d = t < 12 ? Random.Range(12f, 22f) : Random.Range(6f, 12f);
+                    float minDistance = t < 12 ? 9f : 5f;
                     Vector3 p = anchor + new Vector3(Mathf.Cos(a) * d, 0f, Mathf.Sin(a) * d);
-                    if (!UnityEngine.AI.NavMesh.SamplePosition(p, out UnityEngine.AI.NavMeshHit hit, 2.5f, UnityEngine.AI.NavMesh.AllAreas)) continue;
+                    if (!NavMesh.SamplePosition(p, out NavMeshHit hit, 2.5f, NavMesh.AllAreas)) continue;
                     if (Mathf.Abs(hit.position.y - anchor.y) > 3f) continue; // same floor
                     bool tooClose = false;
-                    foreach (Vector3 q in Anchors) if ((q - hit.position).sqrMagnitude < 9f * 9f) { tooClose = true; break; }
+                    foreach (Vector3 q in Anchors) if ((q - hit.position).sqrMagnitude < minDistance * minDistance) { tooClose = true; break; }
                     if (tooClose) continue;
                     // Must be able to walk to the squad from there (not another sealed closet or a closed sector).
-                    if (!UnityEngine.AI.NavMesh.CalculatePath(hit.position, anchor, UnityEngine.AI.NavMesh.AllAreas, path)
-                        || path.status != UnityEngine.AI.NavMeshPathStatus.PathComplete) continue;
+                    if (!NavMesh.CalculatePath(hit.position, anchor, NavMesh.AllAreas, path)
+                        || path.status != NavMeshPathStatus.PathComplete) continue;
                     if (e.Relocate(hit.position)) { moved++; break; }
                 }
             }
@@ -207,7 +231,27 @@ namespace Deadfall.Encounters
 
         public void Tick(double now)
         {
-            if (_plan == null || AllSpawned || now < _nextSpawnAt) return;
+            // A map teardown can return enemies to the pool without awarding a kill.
+            _alive.RemoveWhere(e => !e || !e.isActiveAndEnabled || !e.IsAlive);
+            if (_plan == null) return;
+            // Check a stranded final group before the general no-kill timeout. Wait
+            // for barricade attacks and carving to settle, and spare reachable enemies.
+            if (AllSpawned)
+            {
+                if (_lastTailCount != Alive)
+                {
+                    _lastTailCount = Alive;
+                    _checkPathsAt = now + 12;
+                }
+                if (Alive > 0 && Alive <= 5 && now >= _checkPathsAt)
+                {
+                    _checkPathsAt = now + 12;
+                    int rescued = RegroupStragglers(unreachableOnly: true);
+                    if (rescued > 0) GameLog.Info("Waves", $"Recovered {rescued} unreachable enemies of {Alive} remaining.");
+                }
+                return;
+            }
+            if (now < _nextSpawnAt) return;
             EnemyManager manager = EnemyManager.Current;
             if (manager == null || _points.Count == 0) return;
             CollectPlayers();
@@ -215,6 +259,7 @@ namespace Deadfall.Encounters
 
             _nextSpawnAt = now + SpawnInterval;
             int room = Mathf.Min(_plan.Concurrency - _alive.Count, manager.MaxAlive - manager.AliveCount);
+            QueueBlocked = room <= 0;
             int burst = Mathf.Clamp(room / 8 + 1, 0, MaxBurst);
             for (int i = 0; i < burst && room > 0 && !AllSpawned; i++)
             {
@@ -423,6 +468,12 @@ namespace Deadfall.Encounters
         private void CollectPlayers()
         {
             _players.Clear();
+            foreach (ISquadMember m in SquadMembers.All)
+            {
+                if (m == null || (m is UnityEngine.Object o && !o) || m.Disconnected || m.Life != LifeState.Alive || !m.Body) continue;
+                _players.Add(m.Body.position);
+            }
+            if (SquadMembers.All.Count != 0) return;
             IReadOnlyList<ICombatTarget> targets = CombatTargets.All;
             for (int i = 0; i < targets.Count; i++)
             {

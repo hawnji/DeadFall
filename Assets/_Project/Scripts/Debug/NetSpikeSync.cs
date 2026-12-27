@@ -92,6 +92,7 @@ namespace Deadfall.DebugTools
         private void OnEnable()
         {
             _session = SessionService.Instance;
+            _session.RegisterHandler(PlayerNames.Message, (sender, reader) => PlayerNames.Receive(_session, sender, reader));
             _session.Started += OnSessionStarted;
             _session.Stopped += OnSessionStopped;
             _session.PeerConnected += OnPeerConnected;
@@ -116,6 +117,8 @@ namespace Deadfall.DebugTools
             foreach (TrainingDummy d in TrainingDummy.All)
                 if (d != null) d.HealthChanged -= OnDummyHealthChanged;
             if (_session == null) return;
+            _session.UnregisterHandler(PlayerNames.Message);
+            PlayerNames.Clear();
             _session.Started -= OnSessionStarted;
             _session.Stopped -= OnSessionStopped;
             _session.PeerConnected -= OnPeerConnected;
@@ -135,6 +138,7 @@ namespace Deadfall.DebugTools
 
         private void OnSessionStarted(SessionRole role)
         {
+            PlayerNames.Start(_session);
             _offlineResolver = CombatServices.Resolver;
             if (role == SessionRole.Client)
             {
@@ -149,6 +153,7 @@ namespace Deadfall.DebugTools
 
         private void OnSessionStopped()
         {
+            PlayerNames.Clear();
             ServiceRegistry.Register(_offlineResolver ?? new LocalHitResolver());
             foreach (TrainingDummy d in TrainingDummy.All)
             {
@@ -165,12 +170,14 @@ namespace Deadfall.DebugTools
 
         private void OnPeerConnected(ulong clientId)
         {
+            PlayerNames.Snapshot(_session, clientId);
             SendFullTargetState(clientId);
             _nextStateTime = 0f; // send our own state right away
         }
 
         private void OnPeerDisconnected(ulong clientId)
         {
+            PlayerNames.Forget(clientId);
             // D-16: mid-run, a dropped player stays downed in place while their slot is held for a rejoin.
             bool hold = ReconnectDirector.Current != null && ReconnectDirector.Current.WillHold(clientId);
             if (hold && _proxies.TryGetValue(clientId, out RemotePlayerProxy proxy) && proxy != null)

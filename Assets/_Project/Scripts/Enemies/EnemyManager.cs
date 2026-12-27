@@ -182,6 +182,7 @@ namespace Deadfall.Enemies
             }
             if (_active.Count == 0)
             {
+                AliveCount = 0;
                 _avgMs = Mathf.Lerp(_avgMs, 0f, 0.1f);
                 return;
             }
