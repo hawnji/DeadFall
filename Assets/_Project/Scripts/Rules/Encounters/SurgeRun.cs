@@ -44,6 +44,11 @@ namespace Deadfall.Rules.Encounters
         /// after spawning finishes or the hard time limit expires.
         /// </summary>
         public float StragglerTimeoutSeconds = 40f;
+        /// <summary>Retry unreachable enemies sooner when they occupy slots needed for queued spawns.</summary>
+        public float BlockedSpawnTimeoutSeconds = 15f;
+
+        public float RegroupDelay(bool allSpawned) =>
+            allSpawned ? StragglerTimeoutSeconds : BlockedSpawnTimeoutSeconds;
         /// <summary>Same guard for the spawning side: a surge that cannot finish spawning ends after this long.</summary>
         public float MaxSurgeSeconds = 600f;
 
@@ -171,7 +176,8 @@ namespace Deadfall.Rules.Encounters
                     if (!_culled && input.Alive > 0)
                     {
                         // A full concurrency slot can block the queue before the last spawn.
-                        bool stalled = (input.AllSpawned || input.QueueBlocked) && now - _lastKill >= _s.StragglerTimeoutSeconds;
+                        bool stalled = (input.AllSpawned || input.QueueBlocked)
+                            && now - _lastKill >= _s.RegroupDelay(input.AllSpawned);
                         bool tooLong = now - _surgeStarted >= _s.MaxSurgeSeconds;
                         if (stalled && (!_regrouped || !input.AllSpawned) && !tooLong)
                         {

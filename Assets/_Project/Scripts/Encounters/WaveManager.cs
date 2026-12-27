@@ -440,7 +440,7 @@ namespace Deadfall.Encounters
             if ((e & SurgeRunEvents.RegroupStragglers) != 0)
             {
                 int moved = _director.RegroupStragglers(unreachableOnly: !_director.AllSpawned);
-                GameLog.Info("Waves", $"No kills for {_runSettings.StragglerTimeoutSeconds:0} s: moved {moved} of {_director.Alive} stragglers near the squad.");
+                GameLog.Info("Waves", $"No kills for {_runSettings.RegroupDelay(_director.AllSpawned):0} s: moved {moved} of {_director.Alive} stragglers near the squad.");
             }
             if ((e & SurgeRunEvents.CullStragglers) != 0)
             {

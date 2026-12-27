@@ -287,13 +287,23 @@ namespace Deadfall.Tests.PlayMode
             var input = new SurgeRunInput { AnyPlayerAlive = true, AllReady = true };
             run.Tick(input);
             input.Alive = 5;
+            input.Now = 16;
+            Assert.AreEqual(SurgeRunEvents.None, run.Tick(input));
+            run.NotifyKill(16);
+            input.Alive--;
             input.QueueBlocked = true;
-            input.Now = 41;
+            input.Now = 30.99;
+            Assert.AreEqual(SurgeRunEvents.None, run.Tick(input));
+            input.Now = 31;
             Assert.AreEqual(SurgeRunEvents.RegroupStragglers, run.Tick(input));
-            input.Now = 82;
+            input.Now = 45.99;
+            Assert.AreEqual(SurgeRunEvents.None, run.Tick(input));
+            input.Now = 46;
             Assert.AreEqual(SurgeRunEvents.RegroupStragglers, run.Tick(input));
             input.AllSpawned = true;
-            input.Now = 123;
+            input.Now = 85.99;
+            Assert.AreEqual(SurgeRunEvents.None, run.Tick(input));
+            input.Now = 86;
             Assert.AreEqual(SurgeRunEvents.CullStragglers, run.Tick(input));
         }
 
