@@ -144,7 +144,7 @@ namespace Deadfall.DebugTools
         }
 
         /// <summary>Host: an enemy hit this player. The amount is sent to their machine, which applies it.</summary>
-        public event Action<RemotePlayerProxy, float, Vector3> DamageRequested;
+        public event Action<RemotePlayerProxy, float, Vector3, GameObject> DamageRequested;
 
         // Host enemies hunt remote players through these (ICombatTarget / IDamageable).
         public Transform TargetTransform => transform;
@@ -158,7 +158,7 @@ namespace Deadfall.DebugTools
             if (_dead || _downed || info.Amount <= 0f) return 0f;
             float amount = info.Amount * DamageModifiers.For(info, gameObject);
             if (amount <= 0f) return 0f;
-            DamageRequested?.Invoke(this, amount, info.Direction);
+            DamageRequested?.Invoke(this, amount, info.Direction, info.Source);
             return amount;
         }
 

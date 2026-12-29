@@ -379,13 +379,14 @@ namespace Deadfall.DebugTools
         // ---------------------------------------------------------------- enemy damage to remote players
 
         /// <summary>Host: a host enemy hit a remote player's proxy; tell that player's machine.</summary>
-        private void OnProxyDamaged(RemotePlayerProxy proxy, float amount, Vector3 direction)
+        private void OnProxyDamaged(RemotePlayerProxy proxy, float amount, Vector3 direction, GameObject source)
         {
             if (!_session.IsHost) return;
-            using (var w = new FastBufferWriter(32, Allocator.Temp))
+            using (var w = new FastBufferWriter(160, Allocator.Temp))
             {
                 w.WriteValueSafe(amount);
                 w.WriteValueSafe(direction);
+                w.WriteValueSafe(SquadHud.DamageSource(source));
                 _session.SendToClient(MsgPlayerDamage, proxy.ClientId, w, NetworkDelivery.ReliableSequenced);
             }
         }
@@ -393,11 +394,12 @@ namespace Deadfall.DebugTools
         /// <summary>Client: the host says an enemy hit us. Our own health applies it (with our damage reduction).</summary>
         private void OnPlayerDamage(ulong sender, FastBufferReader r)
         {
-            if (_session.IsHost || _health == null) return;
+            if (!_session.IsConnectedClient || sender != NetworkManager.ServerClientId || _health == null) return;
             r.ReadValueSafe(out float amount);
             r.ReadValueSafe(out Vector3 direction);
             if (!IsFinite(amount) || amount <= 0f || amount > 1000f || !IsFinite(direction)) return;
-            _health.ApplyRawDamage(amount, direction);
+            r.ReadValueSafe(out string sourceLabel);
+            _health.ApplyRawDamage(amount, direction, sourceLabel: sourceLabel);
         }
 
         // ---------------------------------------------------------------- hits (client side)

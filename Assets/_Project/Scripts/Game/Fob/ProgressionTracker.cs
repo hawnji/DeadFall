@@ -197,7 +197,11 @@ namespace Deadfall.Game
             _inRun = true;
             _run = new RunResult
             {
+                // StopRun clears mode flags before notifying listeners of a return to the FOB.
                 Operation = ObjectiveDirector.Current != null && ObjectiveDirector.Current.IsOperation || (_waves != null && _waves.IsOperation),
+                Endless = _waves != null && _waves.IsEndless,
+                Escort = _waves != null && _waves.IsEscort,
+                Gauntlet = _waves != null && _waves.IsGauntlet,
                 RunId = System.Guid.NewGuid().ToString("N"),
             };
             _runClass = ClassId;
@@ -216,7 +220,7 @@ namespace Deadfall.Game
         private void Bank(bool won, bool aborted)
         {
             _run.Won = won;
-            // Operations / Endless flags are synced after the run starts on clients; take the latest view.
+            // Keep the original mode even if a later snapshot has already cleared it.
             if (ObjectiveDirector.Current != null && ObjectiveDirector.Current.IsOperation) _run.Operation = true;
             if (_waves != null && _waves.IsEndless) _run.Endless = true;
             if (_waves != null && _waves.IsEscort) _run.Escort = true;

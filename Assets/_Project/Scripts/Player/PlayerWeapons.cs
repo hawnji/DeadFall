@@ -21,6 +21,7 @@ namespace Deadfall.Player
         public GameObject Owner;
         public Vector3 From;
         public Vector3 To;
+        public bool HitInfected;
     }
 
     /// <summary>
@@ -530,12 +531,14 @@ namespace Deadfall.Player
                 SpreadModel.SampleOffset(_rng, spread, out float yawOff, out float pitchOff);
                 Vector3 dir = cam.rotation * (Quaternion.Euler(-pitchOff, yawOff, 0f) * Vector3.forward);
 
+                bool hitInfected = false;
                 Vector3 end = origin + dir * w.MaxRange;
                 if (CombatQueries.Raycast(origin, dir, w.MaxRange, transform, out RaycastHit hit))
                 {
                     end = hit.point;
                     if (Hurtbox.TryResolve(hit.collider, out IDamageable target, out HitZone zone, out float weak))
                     {
+                        hitInfected = target is IHostile && target.IsAlive;
                         CombatServices.Resolver.Submit(new HitClaim
                         {
                             Attacker = gameObject,
@@ -550,7 +553,7 @@ namespace Deadfall.Player
                     }
                 }
                 TracerPool.Instance.Spawn(muzzle, end);
-                EventBus<ShotTraced>.Publish(new ShotTraced { Owner = gameObject, From = muzzle, To = end });
+                EventBus<ShotTraced>.Publish(new ShotTraced { Owner = gameObject, From = muzzle, To = end, HitInfected = hitInfected });
             }
 
             slot.Spread.OnShot();

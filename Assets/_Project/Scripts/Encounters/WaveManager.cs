@@ -78,7 +78,7 @@ namespace Deadfall.Encounters
         public SurgeType SurgeType => _type;
         public int Directions => _directions;
         public int FinalSurge => _runSettings.FinalSurge;
-        /// <summary>Host/offline: true while an Operations mission runs (no final surge; objectives end it).</summary>
+        /// <summary>True while an Operations mission runs (no final surge; objectives end it).</summary>
         public bool IsOperation => _operation;
         /// <summary>Endless run (no final surge, escalation modifiers from surge 21). Synced to clients.</summary>
         public bool IsEndless => _endless;
@@ -346,6 +346,7 @@ namespace Deadfall.Encounters
             EnemyAttacks.ClearAll();
             _run.Abort();
             _operation = false;
+            _endless = false;
             _gauntlet = false;
             _escort = false;
             _runSettings.FinalSurge = _defaultFinalSurge;
@@ -733,7 +734,7 @@ namespace Deadfall.Encounters
                     w.WriteValueSafe(kv.Key);
                     w.WriteValueSafe(kv.Value);
                 }
-                w.WriteValueSafe((byte)((_endless ? 1 : 0) | (_failSubtitle != null ? 2 : 0) | (_completeSubtitle != null ? 4 : 0) | (_gauntlet ? 8 : 0) | (_escort ? 16 : 0)));
+                w.WriteValueSafe((byte)((_endless ? 1 : 0) | (_failSubtitle != null ? 2 : 0) | (_completeSubtitle != null ? 4 : 0) | (_gauntlet ? 8 : 0) | (_escort ? 16 : 0) | (_operation ? 32 : 0)));
                 if (_failSubtitle != null) w.WriteValueSafe(_failSubtitle.Substring(0, Math.Min(200, _failSubtitle.Length)));
                 if (onlyTo == ulong.MaxValue) _session.SendToRemoteClients(MsgState, w, NetworkDelivery.ReliableSequenced);
                 else _session.SendToClient(MsgState, onlyTo, w, NetworkDelivery.ReliableSequenced);
@@ -764,6 +765,10 @@ namespace Deadfall.Encounters
             _endless = (flags & 1) != 0;
             _gauntlet = (flags & 8) != 0;
             _escort = (flags & 16) != 0;
+            _operation = (flags & 32) != 0;
+            // Clients never call StartRunWith. Restore the correct HUD limit before phase listeners run.
+            _runSettings.FinalSurge = _gauntlet ? GauntletRules.Surges
+                : _operation || _escort || _endless ? 0 : _defaultFinalSurge;
             if ((flags & 2) == 0) _failSubtitle = null;
             else if (r.Position < r.Length) r.ReadValueSafe(out _failSubtitle);
             else _failSubtitle = _escort ? "The cart was destroyed" : "A required objective failed";

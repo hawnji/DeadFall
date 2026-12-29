@@ -220,7 +220,7 @@ namespace Deadfall.Game
             }
         }
 
-        private bool Reachable(int i)
+        internal bool Reachable(int i)
         {
             if (_map == null || !_map.HasMap || i < 0 || i >= _rooms.Count) return false;
             int room = _rooms[i];

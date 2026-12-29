@@ -44,6 +44,155 @@ namespace Deadfall.Tests.PlayMode
             PlayModeTestUtil.Cleanup();
         }
 
+        [Test]
+        public void DeploymentStatsCountEffectiveDamageOneAssistAndPelletAccuracy()
+        {
+            var root = PlayModeTestUtil.Track(new GameObject("Deployment"));
+            var enemies = root.AddComponent<EnemyManager>();
+            var waves = root.AddComponent<WaveManager>();
+            var map = root.AddComponent<MapSession>();
+            var stats = root.AddComponent<RunStatsDirector>();
+            typeof(RunStatsDirector).GetMethod("Start", Private).Invoke(stats, null);
+            var local = PlayModeTestUtil.Track(new GameObject("Helper"));
+            local.AddComponent<PlayerIdentity>();
+            var other = PlayModeTestUtil.Track(new GameObject("Finisher"));
+            other.AddComponent<PlayerIdentity>().SetRemote(1);
+            map.Build(EnvironmentCatalog.Encode(17, 0));
+            Assert.IsTrue(waves.StartRun(17));
+            var enemy = enemies.Spawn(PrototypeEnemies.Husk, map.PlayerSpawn(0), 0f);
+            Assert.IsNotNull(enemy);
+            float health = enemy.Health;
+            for (int i = 0; i < 4; i++)
+                Deadfall.Core.EventBus<ShotTraced>.Publish(new ShotTraced { Owner = local, HitInfected = i < 2 });
+            for (int i = 0; i < 2; i++)
+                enemy.ApplyDamage(new DamageInfo { Amount = 3, Source = local });
+            enemy.ApplyDamage(new DamageInfo { Amount = 99999, Source = other });
+            Assert.IsTrue(stats.TryLocalRow(out var helper));
+            Assert.AreEqual("50%", helper.Accuracy);
+            Assert.AreEqual(1, helper.Assists);
+            var killer = stats.Sorted().Single(row => row.Id == 1);
+            Assert.AreEqual(1, killer.Kills);
+            Assert.AreEqual(0, killer.Assists);
+            Assert.AreEqual(health, helper.Damage + killer.Damage, 0.01f);
+            waves.StopRun();
+            Assert.IsTrue(stats.TryLocalRow(out _));
+            Assert.IsTrue(waves.StartRun(18));
+            Assert.AreEqual(0, stats.RowCount);
+            waves.StopRun();
+        }
+
+        [Test]
+        public void BuildApprovalRequiresMatchingReleaseAndWireRevision()
+        {
+            const BindingFlags flags = BindingFlags.NonPublic | BindingFlags.Static;
+            var type = typeof(SessionService);
+            var build = (string)type.GetProperty("CompatibilityId", flags).GetValue(null);
+            foreach (string value in new[] { build, build + "-other", "", null })
+            {
+                var request = new NetworkManager.ConnectionApprovalRequest
+                {
+                    ClientNetworkId = 1,
+                    Payload = value == null ? null : System.Text.Encoding.UTF8.GetBytes(value)
+                };
+                var response = new NetworkManager.ConnectionApprovalResponse();
+                type.GetMethod("ApproveBuild", flags).Invoke(null, new object[] { request, response });
+                Assert.AreEqual(value == build, response.Approved);
+                Assert.IsFalse(response.Pending);
+                Assert.IsFalse(response.CreatePlayerObject);
+                if (!response.Approved) StringAssert.Contains("Build mismatch", response.Reason);
+            }
+        }
+
+        [Test]
+        public void RecapUsesHealthActuallyLostAndClearsOnRevive()
+        {
+            var root = PlayModeTestUtil.Track(new GameObject("Recap test"));
+            root.AddComponent<EnemyManager>();
+            var waves = root.AddComponent<WaveManager>();
+            var player = PlayModeTestUtil.Track(new GameObject("Local"));
+            player.AddComponent<PlayerIdentity>();
+            player.AddComponent<PlayerStatus>();
+            var health = player.AddComponent<PlayerHealth>();
+            var life = root.AddComponent<SquadLife>();
+            life.Bind(player);
+            typeof(SquadLife).GetMethod("Update", Private).Invoke(life, null);
+            root.AddComponent<SquadHud>();
+            Assert.IsTrue(waves.StartRun(17));
+            health.ApplyRawDamage(17, Vector3.zero, sourceLabel: "Bolter");
+            Assert.IsNull(SquadHud.Recap);
+            health.ApplyRawDamage(300, Vector3.zero, sourceLabel: "Husk");
+            StringAssert.Contains("Husk", SquadHud.Recap);
+            StringAssert.Contains("83 of 100", SquadHud.Recap);
+            health.Revive();
+            Assert.IsNull(SquadHud.Recap);
+            health.ApplyRawDamage(300, Vector3.zero, sourceLabel: "Boss rupture");
+            StringAssert.Contains("100 of 100", SquadHud.Recap);
+            waves.StopRun();
+        }
+
+        [Test]
+        public void ReturningToFobKeepsModeOnTheRunRecord()
+        {
+            var root = PlayModeTestUtil.Track(new GameObject("Mode retention"));
+            root.AddComponent<EnemyManager>();
+            var waves = root.AddComponent<WaveManager>();
+            var tracker = root.AddComponent<ProgressionTracker>();
+            typeof(ProgressionTracker).GetMethod("Update", Private).Invoke(tracker, null);
+            Deadfall.Rules.Progression.RunResult Stop()
+            {
+                waves.StopRun();
+                return (Deadfall.Rules.Progression.RunResult)typeof(ProgressionTracker).GetField("_run", Private).GetValue(tracker);
+            }
+            Assert.IsTrue(waves.StartEndless(17));
+            Assert.IsTrue(Stop().Endless);
+            Assert.IsFalse(waves.IsEndless);
+            Assert.IsTrue(waves.StartEscort(17));
+            Assert.IsTrue(Stop().Escort);
+            Assert.IsTrue(waves.StartGauntlet(17));
+            Assert.IsTrue(Stop().Gauntlet);
+            Assert.IsTrue(waves.StartRun(17));
+            var survival = Stop();
+            Assert.IsFalse(survival.Endless || survival.Escort || survival.Gauntlet || survival.Operation);
+        }
+
+        [Test]
+        public void ClientWaveStateTracksModeAndRestoresSurvivalLimit()
+        {
+            var root = PlayModeTestUtil.Track(new GameObject("Mode sync"));
+            root.AddComponent<EnemyManager>();
+            var waves = root.AddComponent<WaveManager>();
+            int survival = waves.FinalSurge;
+            var network = SessionService.Instance;
+            var role = typeof(SessionService).GetProperty("Role");
+            var previous = network.Role;
+            try
+            {
+                role.SetValue(network, SessionRole.Client);
+                foreach (byte flags in new byte[] { 32, 8, 16, 1, 0 })
+                {
+                    using var w = new FastBufferWriter(32, Allocator.Temp);
+                    w.WriteValueSafe((byte)RunPhase.Surge);
+                    w.WriteValueSafe((ushort)1);
+                    w.WriteValueSafe((byte)SurgeType.Standard);
+                    w.WriteValueSafe((byte)1); // directions
+                    w.WriteValueSafe(0f);
+                    w.WriteValueSafe((ushort)3); // remaining
+                    w.WriteValueSafe((byte)0); // ready
+                    w.WriteValueSafe((byte)4); // players
+                    w.WriteValueSafe((byte)0); // credit entries
+                    w.WriteValueSafe(flags);
+                    using var reader = new FastBufferReader(w, Allocator.Temp);
+                    typeof(WaveManager).GetMethod("OnStateMessage", Private).Invoke(waves, new object[] { 0UL, reader });
+                    Assert.AreEqual(flags == 32, waves.IsOperation);
+                    Assert.AreEqual(flags == 8, waves.IsGauntlet);
+                    Assert.AreEqual(flags == 16, waves.IsEscort);
+                    Assert.AreEqual(flags == 1, waves.IsEndless);
+                    Assert.AreEqual(flags == 0 ? survival : flags == 8 ? GauntletRules.Surges : 0, waves.FinalSurge);
+                }
+            }
+            finally { role.SetValue(network, previous); }
+        }
+
         [TestCase(0)]
         [TestCase(1)]
         [TestCase(2)]

@@ -288,10 +288,12 @@ namespace Deadfall.Net
             {
                 NetworkTransport = _transport,
                 EnableSceneManagement = false,
-                ConnectionApproval = false,
+                ConnectionApproval = true,
+                ConnectionData = System.Text.Encoding.UTF8.GetBytes(CompatibilityId),
                 // No network prefabs exist yet; peers only need to agree on message formats.
                 ForceSamePrefabs = false,
             };
+            _network.ConnectionApprovalCallback = ApproveBuild;
             _network.RunInBackground = true;
             go.SetActive(true);
 
@@ -309,6 +311,21 @@ namespace Deadfall.Net
                 try { ((Action<SessionRole>)d)(Role); }
                 catch (Exception e) { Debug.LogException(e); }
             }
+        }
+
+        // Change the wire revision when message layouts change within a release.
+        private static string CompatibilityId => $"Deadfall/{BuildInfo.Version}/3";
+
+        private static void ApproveBuild(NetworkManager.ConnectionApprovalRequest request,
+            NetworkManager.ConnectionApprovalResponse response)
+        {
+            response.CreatePlayerObject = false;
+            response.Pending = false;
+            response.Approved = request.ClientNetworkId == NetworkManager.ServerClientId ||
+                (request.Payload != null && request.Payload.Length <= 128 &&
+                 System.Text.Encoding.UTF8.GetString(request.Payload) == CompatibilityId);
+            if (!response.Approved)
+                response.Reason = $"Build mismatch. Install the host's Deadfall v{BuildInfo.Version} build and rejoin.";
         }
 
         private void OnClientConnected(ulong clientId)

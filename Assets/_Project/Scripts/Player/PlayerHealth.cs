@@ -11,6 +11,8 @@ namespace Deadfall.Player
         public float Amount;
         public Vector3 Direction;
         public float HealthNormalized;
+        public GameObject Source;
+        public string SourceLabel;
     }
 
     /// <summary>The player bled out (eliminated, D-02).</summary>
@@ -120,7 +122,9 @@ namespace Deadfall.Player
             if (IsAlive) _model.Tick(Time.timeAsDouble, Time.deltaTime);
         }
 
-        public float ApplyDamage(in DamageInfo info)
+        public float ApplyDamage(in DamageInfo info) => ApplyHit(info, null);
+
+        private float ApplyHit(in DamageInfo info, string sourceLabel)
         {
             if (Invulnerable || !IsAlive) return 0f;
             float applied = _model.ApplyDamage(info.Amount * DamageModifiers.For(info, gameObject), Time.timeAsDouble);
@@ -132,6 +136,8 @@ namespace Deadfall.Player
                 Amount = applied,
                 Direction = info.Direction,
                 HealthNormalized = _model.Normalized,
+                Source = info.Source,
+                SourceLabel = sourceLabel,
             });
 
             if (_model.IsDead) GoDown(info.Source);
@@ -139,10 +145,10 @@ namespace Deadfall.Player
         }
 
         /// <summary>Convenience for environmental damage (hazards, falls, test volumes).</summary>
-        public float ApplyRawDamage(float amount, Vector3 direction, GameObject source = null)
+        public float ApplyRawDamage(float amount, Vector3 direction, GameObject source = null, string sourceLabel = null)
         {
             var info = new DamageInfo { Amount = amount * (1f - DamageReduction), Direction = direction, Source = source, Zone = HitZone.Body };
-            return ApplyDamage(info);
+            return ApplyHit(info, sourceLabel);
         }
 
         public float Heal(float amount) => IsAlive ? _model.Heal(amount) : 0f;

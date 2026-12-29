@@ -16,7 +16,8 @@ namespace Deadfall.Game
         private const string ModalId = "run_results";
         private static bool _show;
         private static RunResult _result;
-        private static string _failure;
+        private static string _failure, _recap, _location;
+        private static Vector2 _scroll;
         private static RunSummary _summary;
         private static bool _aborted;
 
@@ -32,8 +33,12 @@ namespace Deadfall.Game
         {
             _result = result;
             _failure = result.Won || aborted ? null : Deadfall.Encounters.WaveManager.Current?.FailureReason;
+            _recap = result.Won || aborted ? null : SquadHud.Recap;
+            string map = LastRunBoard.MapName(result);
+            _location = (string.IsNullOrEmpty(map) ? "" : map + "   /   ") + LastRunBoard.ModeName(result);
             _summary = summary;
             _aborted = aborted;
+            _scroll = Vector2.zero;
             _show = true;
         }
 
@@ -78,6 +83,39 @@ namespace Deadfall.Game
             return true;
         }
 
+        private static void SquadTable(RunStatsDirector stats, Rect area)
+        {
+            var rows = stats.Sorted();
+            float first = area.width * 0.225f;
+            float col = (area.width - first) / 8f;
+            Rect Cell(int i, float y, float h) => new Rect(i == 0 ? area.x + 12f : area.x + first + (i - 1) * col,
+                y, i == 0 ? first - 18f : col, h);
+            string[] headers = { "OPERATOR", "KILLS", "DAMAGE", "ASSISTS", "ACCURACY", "HEADSHOTS", "REVIVES", "DOWNS", "SPENT" };
+            for (int i = 0; i < headers.Length; i++)
+                HudKit.Label(Cell(i, area.y, 24f), headers[i], 12, HudKit.TextDim,
+                    i == 0 ? TextAnchor.MiddleLeft : TextAnchor.MiddleCenter, head: true);
+            float peak = 1f;
+            foreach (var row in rows) peak = Mathf.Max(peak, row.Damage);
+            ulong me = SessionService.Current != null ? SessionService.Current.LocalClientId : 0;
+            for (int k = 0; k < rows.Count; k++)
+            {
+                var row = rows[k];
+                bool local = row.Id == me;
+                float y = area.y + 26f + 40f * k;
+                var line = new Rect(area.x, y, area.width, 37f);
+                HudKit.Fill(line, local ? new Color(0.24f, 0.2f, 0.11f) : k % 2 == 0 ? HudKit.GlassLight : HudKit.Glass);
+                if (local) HudKit.Fill(new Rect(line.x, y, 3f, 37f), HudKit.Accent);
+                HudKit.Label(Cell(0, y, 37f), local ? "You" : PlayerNames.For(row.Id), 17,
+                    local ? HudKit.Accent : HudKit.Text, head: true);
+                string[] values = { row.Kills.ToString("N0"), row.Damage.ToString("N0"), row.Assists.ToString("N0"),
+                    row.Accuracy, row.Headshots.ToString("N0"), row.Revives.ToString(), row.Downs.ToString(), row.Spent.ToString("N0") };
+                for (int i = 1; i <= values.Length; i++)
+                    HudKit.Label(Cell(i, y, 37f), values[i - 1], 16, HudKit.Text, TextAnchor.MiddleCenter);
+                HudKit.Fill(new Rect(Cell(2, y, 37f).x + 12f, y + 31f, (col - 24f) * row.Damage / peak, 2f),
+                    local ? HudKit.Accent : HudKit.Info);
+            }
+        }
+
         private void OnGUI()
         {
             if (!_show || UiModal.Owner != ModalId) return;
@@ -88,24 +126,43 @@ namespace Deadfall.Game
             Color hc = _result.Won ? HudKit.Good : HudKit.Bad;
             RunStatsDirector stats = RunStatsDirector.Current;
             int statRows = stats != null ? stats.RowCount : 0;
-            float squadH = statRows > 0 ? 54f + statRows * 30f : 0f;
-            Rect c = HudKit.Window(660f, 560f + squadH + (gauntlet ? 28f : 0f) + (_failure != null ? 30f : 0f), head, null, hc);
+            float squadH = statRows > 0 ? 62f + Mathf.Min(4, statRows) * 40f : 0f;
+            string context = _location;
+            if (stats != null) context += $"   /   {LastRunBoard.Duration(stats.Seconds)}";
+            float extra = (_summary.Reward.Retained ? 26f : 0f)
+                + (_summary.OperatorLevelAfter > _summary.OperatorLevelBefore ? 28f : 0f)
+                + (_summary.RankAfter > _summary.RankBefore ? 28f : 0f);
+            if (_summary.Completed?.Count > 0) extra += 30f + Mathf.Min(4, _summary.Completed.Count) * 22f;
+            Rect c = HudKit.Window(1000f, 360f + extra + squadH + (gauntlet ? 28f : 0f) + (_failure != null ? 30f : 0f) + (_recap != null ? 26f : 0f), head, context, hc);
             if (_failure != null)
             {
                 HudKit.Label(new Rect(c.x, c.y, c.width, 24f), _failure, 16, HudKit.Text);
                 c.yMin += 30f;
             }
 
+            if (_recap != null)
+            {
+                HudKit.Label(new Rect(c.x, c.y, c.width, 22f), _recap, 14, HudKit.Warn);
+                c.yMin += 26f;
+            }
+
             // Stat tiles.
             // Gauntlet swaps the objectives tile for the clear time.
-            string[] labels = { "SURGES", "KILLS", gauntlet ? "TIME" : "OBJECTIVES", "SPECIMENS" };
+            int kills = _result.Kills;
+            if (statRows > 0)
+            {
+                kills = 0;
+                foreach (var member in stats.Sorted()) kills += member.Kills;
+            }
+            string[] labels = { "SURGES", statRows > 1 ? "SQUAD KILLS" : "KILLS", gauntlet ? "TIME" : "OBJECTIVES", "SPECIMENS" };
             string time = _result.GauntletMs > 0 ? Deadfall.Rules.Encounters.GauntletRules.Clock(_result.GauntletMs / 1000.0) : "--";
-            string[] values = { _result.SurgesCleared.ToString("N0"), _result.Kills.ToString("N0"), gauntlet ? time : _result.Objectives.ToString("N0"), _result.Specimens.ToString("N0") };
+            string[] values = { _result.SurgesCleared.ToString("N0"), kills.ToString("N0"), gauntlet ? time : _result.Objectives.ToString("N0"), _result.Specimens.ToString("N0") };
             float tw = (c.width - 3 * 10f) / 4f;
             for (int i = 0; i < 4; i++)
             {
                 var t = new Rect(c.x + i * (tw + 10f), c.y, tw, 70f);
                 HudKit.Round(t, HudKit.GlassLight);
+                HudKit.Fill(new Rect(t.x + 16f, t.y + 67f, t.width - 32f, 2f), hc);
                 HudKit.Label(new Rect(t.x, t.y + 8f, t.width, 34f), values[i], 28, Color.white, TextAnchor.MiddleCenter, head: true);
                 HudKit.Label(new Rect(t.x, t.y + 44f, t.width, 18f), labels[i], 11, HudKit.TextDim, TextAnchor.MiddleCenter, head: true);
             }
@@ -126,9 +183,19 @@ namespace Deadfall.Game
             if (statRows > 0)
             {
                 string mvp = stats.MvpName();
-                HudKit.Section(new Rect(c.x, y, c.width, 22f), mvp != null ? $"Squad  ·  MVP: {mvp}" : "Squad");
-                y += 28f;
-                y += stats.DrawTable(new Rect(c.x + 6f, y, c.width - 12f, squadH), showCredits: false) + 4f;
+                HudKit.Section(new Rect(c.x, y, c.width - (mvp == null ? 0f : HudKit.TextWidth("MVP    " + mvp, 15, head: true) + 24f), 22f), "Squad performance");
+                if (mvp != null) HudKit.Label(new Rect(c.xMax - 280f, y, 270f, 20f), "MVP    " + mvp, 15, HudKit.Warn, TextAnchor.MiddleRight, head: true);
+                if (statRows > 4)
+                {
+                    var view = new Rect(0, 0, c.width - 20f, 26f + statRows * 40f);
+                    _scroll = GUI.BeginScrollView(new Rect(c.x, y + 26f, c.width, squadH - 30f), _scroll, view);
+                    SquadTable(stats, view);
+                    GUI.EndScrollView();
+                }
+                else SquadTable(stats, new Rect(c.x, y + 26f, c.width, squadH));
+                y += squadH;
+                HudKit.Label(new Rect(c.x + 10f, y, c.width - 20f, 20f), "Accuracy counts bullets and pellets that hit infected. Melee and explosives are excluded.", 13, HudKit.TextDim);
+                y += 30f;
             }
 
             RunReward r = _summary.Reward;
@@ -136,14 +203,13 @@ namespace Deadfall.Game
             y += 28f;
             string[] rl = { "Operator XP", "Class XP", "Requisition", "Intel" };
             long[] rv = { r.OperatorXp, r.ClassXp, r.Currency.Requisition, r.Currency.Intel };
-            float half = c.width * 0.5f;
             for (int i = 0; i < 4; i++)
             {
-                float x = c.x + (i % 2) * half, ry = y + (i / 2) * 28f;
-                HudKit.Label(new Rect(x, ry, half - 20f, 26f), rl[i], 15, HudKit.TextDim);
-                HudKit.Label(new Rect(x, ry, half - 20f, 26f), "+" + rv[i].ToString("N0"), 17, HudKit.Accent, TextAnchor.MiddleRight, head: true);
+                float x = c.x + i * (tw + 10f);
+                HudKit.Label(new Rect(x, y, tw, 19f), rl[i], 14, HudKit.TextDim, TextAnchor.MiddleCenter);
+                HudKit.Label(new Rect(x, y + 18f, tw, 28f), "+" + rv[i].ToString("N0"), 22, HudKit.Accent, TextAnchor.MiddleCenter, head: true);
             }
-            y += 62f;
+            y += 56f;
             if (r.Retained)
             {
                 HudKit.Label(new Rect(c.x, y, c.width, 20f), $"Run failed: {Mathf.RoundToInt(RunRewardRules.FailureRetention * 100f)}% of rewards kept. Challenge progress always counts.", 13, HudKit.Warn);

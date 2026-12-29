@@ -6,6 +6,7 @@ using Deadfall.Enemies;
 using Deadfall.Net;
 using Deadfall.Player;
 using Deadfall.Rules.Combat;
+using Deadfall.Rules.Encounters;
 using Unity.Collections;
 using Unity.Netcode;
 using UnityEngine;
@@ -19,6 +20,7 @@ namespace Deadfall.Game
     /// </summary>
     public sealed class RunStatsDirector : MonoBehaviour
     {
+        private const string AimMsg = "df.aimstats";
         private const string Msg = "df.stats";
         private const float SendInterval = 1f;
 
@@ -26,6 +28,9 @@ namespace Deadfall.Game
         {
             public ulong Id;
             public int Kills, Headshots, Revives, Downs, Spent, Credits;
+            public float Damage;
+            public int Assists, Shots, Hits;
+            public string Accuracy => Shots == 0 ? "—" : $"{100f * Hits / Shots:0}%";
             /// <summary>MVP score: kills, headshots and revives count; downs cost.</summary>
             public int Score => Kills * 10 + Headshots * 5 + Revives * 40 - Downs * 15 + Spent / 100;
         }
@@ -37,7 +42,10 @@ namespace Deadfall.Game
         private readonly Dictionary<ulong, Row> _rows = new Dictionary<ulong, Row>();
         private readonly Dictionary<ulong, LifeState> _lastLife = new Dictionary<ulong, LifeState>();
         private readonly List<Row> _sorted = new List<Row>(4);
-        private bool _wasRunning, _dirty;
+        private readonly Dictionary<Enemy, (ushort Slot, HashSet<ulong> Players)> _contributors = new();
+        private int _shots, _hits;
+        private bool _dirty;
+        public int Seconds => Mathf.FloorToInt(_runSeconds);
         private float _nextSend;
         private float _runSeconds;
         private int _surge;
@@ -57,6 +65,9 @@ namespace Deadfall.Game
             Current = this;
             _session = SessionService.Instance;
             _session?.RegisterHandler(Msg, OnStats);
+            _session.RegisterHandler(AimMsg, OnAim);
+            EventBus<ShotTraced>.Subscribe(OnShot);
+            EventBus<EnemyDamaged>.Subscribe(OnDamage);
             EventBus<EnemyDied>.Subscribe(OnEnemyDied);
             SquadLife.Revived += OnRevived;
         }
@@ -65,28 +76,54 @@ namespace Deadfall.Game
         {
             if (Current == this) Current = null;
             _session?.UnregisterHandler(Msg);
+            _session?.UnregisterHandler(AimMsg);
+            EventBus<ShotTraced>.Unsubscribe(OnShot);
+            EventBus<EnemyDamaged>.Unsubscribe(OnDamage);
+            if (_waves != null) _waves.PhaseChanged -= OnPhase;
             EventBus<EnemyDied>.Unsubscribe(OnEnemyDied);
             SquadLife.Revived -= OnRevived;
             if (_waves != null) _waves.CreditsSpent -= OnSpent;
         }
 
-        private void Update()
+        private void Start() => BindWaves();
+
+        private void BindWaves()
         {
             if (_waves == null && WaveManager.Current != null)
             {
                 _waves = WaveManager.Current;
                 _waves.CreditsSpent += OnSpent;
+                _waves.PhaseChanged += OnPhase;
             }
-            if (_waves == null || !IsAuthority) return;
-            bool running = _waves.IsRunning;
-            if (running && !_wasRunning)
+        }
+
+        private void OnPhase(RunPhase from, RunPhase to)
+        {
+            if (!IsAuthority) return;
+            if (from == RunPhase.NotStarted && _waves.IsRunning)
             {
                 _rows.Clear();
                 _lastLife.Clear();
+                _contributors.Clear();
                 _runSeconds = 0f;
                 _dirty = true;
+                _nextSend = 0f;
             }
-            if (running)
+            if ((to == RunPhase.Complete || to == RunPhase.Failed || to == RunPhase.NotStarted)
+                && (from == RunPhase.Surge || from == RunPhase.Lull || from == RunPhase.Reward))
+            {
+                TrackDowns();
+                RefreshCredits();
+                _dirty = true;
+                Send(); // before the terminal wave message triggers client banking
+                _contributors.Clear();
+            }
+        }
+
+        private void Update()
+        {
+            BindWaves();
+            if (Counting)
             {
                 _runSeconds += Time.deltaTime;
                 _surge = _waves.Surge;
@@ -99,12 +136,62 @@ namespace Deadfall.Game
                     Send();
                 }
             }
-            else if (_wasRunning)
+        }
+
+        // One sample per bullet or pellet. Exclude launchers, melee and area damage.
+        private void OnShot(ShotTraced shot)
+        {
+            if (_waves == null || !_waves.IsRunning || PlayerIdentity.Of(shot.Owner)?.IsLocal != true) return;
+            if (IsAuthority) AddShots(LocalId, 1, shot.HitInfected ? 1 : 0);
+            else
             {
-                RefreshCredits();
-                Send(); // final numbers for the results screen
+                _shots++;
+                if (shot.HitInfected) _hits++;
             }
-            _wasRunning = running;
+        }
+
+        private void LateUpdate()
+        {
+            if (_shots == 0) return;
+            if (_session != null && _session.IsConnectedClient)
+            {
+                using var w = new FastBufferWriter(8, Allocator.Temp);
+                w.WriteValueSafe(_shots);
+                w.WriteValueSafe(_hits);
+                _session.SendToServer(AimMsg, w, NetworkDelivery.ReliableSequenced);
+            }
+            _shots = _hits = 0;
+        }
+
+        private void OnAim(ulong sender, FastBufferReader reader)
+        {
+            if (!Counting || !_session.IsHost || reader.Length - reader.Position != 2 * sizeof(int)) return;
+            reader.ReadValueSafe(out int shots);
+            reader.ReadValueSafe(out int hits);
+            if (shots > 0 && shots <= 512 && hits >= 0 && hits <= shots) AddShots(sender, shots, hits);
+        }
+
+        private void AddShots(ulong id, int shots, int hits)
+        {
+            Row r = Touch(id);
+            r.Shots += shots;
+            r.Hits += hits;
+            _rows[id] = r;
+            _dirty = true;
+        }
+
+        private void OnDamage(EnemyDamaged hit)
+        {
+            if (!Counting || hit.Enemy == null) return;
+            var player = PlayerIdentity.Of(hit.Source);
+            if (player == null) return;
+            Row r = Touch(player.ClientId);
+            r.Damage += hit.Amount;
+            _rows[r.Id] = r;
+            _dirty = true;
+            if (!_contributors.TryGetValue(hit.Enemy, out var entry) || entry.Slot != hit.Enemy.SlotId)
+                _contributors[hit.Enemy] = entry = (hit.Enemy.SlotId, new HashSet<ulong>());
+            entry.Players.Add(r.Id);
         }
 
         private Row Touch(ulong id)
@@ -124,6 +211,14 @@ namespace Deadfall.Game
         {
             if (!Counting) return;
             PlayerIdentity killer = PlayerIdentity.Of(e.Killer);
+            if (e.Enemy != null && _contributors.Remove(e.Enemy, out var entry) && killer != null && entry.Slot == e.Enemy.SlotId)
+                foreach (ulong id in entry.Players)
+                {
+                    if (id == killer.ClientId) continue;
+                    Row helper = Touch(id);
+                    helper.Assists++;
+                    _rows[id] = helper;
+                }
             if (killer == null) return;
             Row r = Touch(killer.ClientId);
             r.Kills++;
@@ -187,7 +282,7 @@ namespace Deadfall.Game
             _nextSend = Time.unscaledTime + SendInterval;
             if (!_dirty || _session == null || !_session.IsHost) { _dirty = false; return; }
             _dirty = false;
-            using (var w = new FastBufferWriter(16 + _rows.Count * 40, Allocator.Temp))
+            using (var w = new FastBufferWriter(16 + _rows.Count * 48, Allocator.Temp))
             {
                 w.WriteValueSafe((byte)Mathf.Min(_rows.Count, 16));
                 w.WriteValueSafe((ushort)Mathf.Clamp(_surge, 0, ushort.MaxValue));
@@ -203,6 +298,10 @@ namespace Deadfall.Game
                     w.WriteValueSafe((ushort)Mathf.Clamp(r.Downs, 0, ushort.MaxValue));
                     w.WriteValueSafe(r.Spent);
                     w.WriteValueSafe(r.Credits);
+                    w.WriteValueSafe(r.Damage);
+                    w.WriteValueSafe(r.Assists);
+                    w.WriteValueSafe(r.Shots);
+                    w.WriteValueSafe(r.Hits);
                 }
                 _session.SendToRemoteClients(Msg, w, NetworkDelivery.ReliableSequenced);
             }
@@ -210,7 +309,7 @@ namespace Deadfall.Game
 
         private void OnStats(ulong sender, FastBufferReader r)
         {
-            if (_session.IsHost) return;
+            if (!_session.IsConnectedClient || sender != NetworkManager.ServerClientId) return;
             r.ReadValueSafe(out byte count);
             r.ReadValueSafe(out ushort surge);
             r.ReadValueSafe(out float seconds);
@@ -227,6 +326,10 @@ namespace Deadfall.Game
                 r.ReadValueSafe(out ushort downs);
                 r.ReadValueSafe(out row.Spent);
                 r.ReadValueSafe(out row.Credits);
+                r.ReadValueSafe(out row.Damage);
+                r.ReadValueSafe(out row.Assists);
+                r.ReadValueSafe(out row.Shots);
+                r.ReadValueSafe(out row.Hits);
                 row.Revives = revives;
                 row.Downs = downs;
                 _rows[row.Id] = row;
@@ -240,7 +343,7 @@ namespace Deadfall.Game
         {
             _sorted.Clear();
             _sorted.AddRange(_rows.Values);
-            _sorted.Sort((a, b) => b.Score.CompareTo(a.Score));
+            _sorted.Sort((a, b) => a.Score == b.Score ? a.Id.CompareTo(b.Id) : b.Score.CompareTo(a.Score));
             return _sorted;
         }
 

@@ -25,6 +25,9 @@ namespace Deadfall.Game
         private float _flash;
 
         public EscortRules.Status Status { get; set; } = EscortRules.Status.Waiting;
+        private float _dangerUntil;
+        internal bool InDanger => IsAlive && Status != EscortRules.Status.Delivered &&
+            (Status == EscortRules.Status.Contested || Time.time < _dangerUntil || Health01 <= 0.35f);
         public float Health01 => _max > 0f ? Mathf.Clamp01(_health / _max) : 0f;
         public bool IsAlive => _health > 0f;
         public float DamageReduction => 0f;
@@ -127,6 +130,7 @@ namespace Deadfall.Game
             if (!IsTargetable || info.Amount <= 0f) return 0f;
             float applied = Mathf.Min(_health, info.Amount);
             _health -= applied;
+            _dangerUntil = Time.time + 6f;
             _flash = 1f;
             Damaged?.Invoke(this);
             if (_health <= 0f)
@@ -149,7 +153,11 @@ namespace Deadfall.Game
         {
             float before = Health01;
             _health = Mathf.Clamp01(value) * _max;
-            if (_health < before * _max - 0.5f) _flash = 1f;
+            if (Health01 < before)
+            {
+                _flash = 1f;
+                _dangerUntil = Time.time + 6f;
+            }
         }
 
         private void Update()

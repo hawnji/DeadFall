@@ -194,8 +194,12 @@ namespace Deadfall.Game
             return go.GetComponent<Renderer>();
         }
 
+        private float _dangerUntil;
+        internal bool InDanger => !Done && Health01 > 0f && (Health01 <= 0.35f || Time.time < _dangerUntil);
+
         public void SetHealth01(float value)
         {
+            if (value < Health01) _dangerUntil = Time.time + 6f;
             Health01 = Mathf.Clamp01(value);
             if (Kind == ObjectivePropKind.CryoContainer) _motion?.Pose();
         }

@@ -25,10 +25,61 @@ namespace Deadfall.Game
         private void Update()
         {
             ObjectiveDirector d = ObjectiveDirector.Current;
+            CollectEmergencies(d);
             if (d == _bound) return;
             if (_bound != null) _bound.Announced -= OnAnnounced;
             _bound = d;
             if (_bound != null) _bound.Announced += OnAnnounced;
+        }
+
+        private readonly System.Collections.Generic.List<(Vector3 Position, string Label, float Health)> _alerts = new(6);
+        private readonly System.Collections.Generic.List<Rect> _drawn = new(6);
+
+        private void CollectEmergencies(ObjectiveDirector director)
+        {
+            _alerts.Clear();
+            var waves = Deadfall.Encounters.WaveManager.Current;
+            if (director == null || waves == null || !waves.IsRunning) return;
+            foreach (var prop in director.Props)
+                if (prop != null && prop.Kind == ObjectivePropKind.CryoContainer && prop.InDanger)
+                    _alerts.Add((prop.transform.position, "CRYO", prop.Health01));
+            var cart = EscortDirector.Current?.Cart;
+            if (cart != null && cart.InDanger)
+                _alerts.Add((cart.transform.position, "CART", cart.Health01));
+            var grid = PowerGrid.Current;
+            if (grid == null) return;
+            for (int i = 0; i < grid.GeneratorCount; i++)
+            {
+                var generator = grid.Generators[i];
+                if (generator != null && !generator.Online && grid.Reachable(i))
+                    _alerts.Add((generator.transform.position, "POWER OFFLINE", -1f));
+            }
+        }
+
+        private void DrawEmergencies()
+        {
+            if (_alerts.Count == 0) return;
+            Camera cam = Camera.main;
+            if (cam == null) return;
+            _drawn.Clear();
+            float w = HudKit.W, h = HudKit.H;
+            foreach (var alert in _alerts)
+            {
+                Vector3 screen = cam.WorldToScreenPoint(alert.Position + Vector3.up * 2.2f);
+                Vector2 at = HudKit.FromScreen(screen);
+                if (screen.z <= 0f) at = new Vector2(w - at.x, h);
+                bool left = at.x < 104f, right = at.x > w - 104f;
+                var box = new Rect(Mathf.Clamp(at.x, 104f, w - 104f) - 94f, Mathf.Clamp(at.y, 98f, h - 130f), 188f, 28f);
+                float step = box.y > h / 2f ? -32f : 32f;
+                for (int i = 0; i < _drawn.Count; i++)
+                    if (box.Overlaps(_drawn[i])) { box.y += step; i = -1; }
+                _drawn.Add(box);
+                string hp = alert.Health < 0f ? "" : $" {Mathf.CeilToInt(alert.Health * 100f)}%";
+                string arrow = left ? "< " : right ? "> " : screen.z <= 0f ? "v " : "! ";
+                int metres = Mathf.RoundToInt(Vector3.Distance(cam.transform.position, alert.Position));
+                HudKit.AccentPanel(box, HudKit.Bad);
+                HudKit.Label(box, $"{arrow}{alert.Label}{hp}  ·  {metres} m", 13, HudKit.Text, TextAnchor.MiddleCenter, head: true);
+            }
         }
 
         private void OnDestroy()
@@ -129,6 +180,7 @@ namespace Deadfall.Game
                 if (!string.IsNullOrEmpty(_subtitle))
                     HudKit.Label(new Rect(sw * 0.2f, y + 36f, sw * 0.6f, 44f), _subtitle, 15, new Color(0.9f, 0.93f, 0.95f, a), TextAnchor.UpperCenter, wrap: true);
             }
+            DrawEmergencies();
             HudKit.End();
         }
 

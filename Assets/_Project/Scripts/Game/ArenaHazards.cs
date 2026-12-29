@@ -7,6 +7,7 @@ using Deadfall.Net;
 using Deadfall.Player;
 using Deadfall.Rules.Combat;
 using Deadfall.Rules.Common;
+using Deadfall.Rules.Encounters;
 using Unity.Collections;
 using Unity.Netcode;
 using UnityEngine;
@@ -24,9 +25,12 @@ namespace Deadfall.Game
     {
         private const string Msg = "df.arena";
 
-        private readonly Dictionary<Enemy, double> _nextVolley = new Dictionary<Enemy, double>();
+        private readonly Dictionary<ushort, double> _nextVolley = new Dictionary<ushort, double>();
+        private readonly List<(ushort Slot, RuptureZone Zone)> _zones = new List<(ushort, RuptureZone)>(4);
+        private const string CancelMsg = "df.arena.cancel";
+        private WaveManager _waves;
         private readonly List<Transform> _targets = new List<Transform>(4);
-        private readonly List<Enemy> _gone = new List<Enemy>(2);
+        private readonly List<ushort> _gone = new List<ushort>(2);
         private SessionService _session;
         private DeterministicRandom _rng = new DeterministicRandom(0xA9E4AUL);
 
@@ -36,16 +40,73 @@ namespace Deadfall.Game
         {
             _session = SessionService.Instance;
             _session.RegisterHandler(Msg, OnMessage);
+            _session.RegisterHandler(CancelMsg, OnCancel);
+            EventBus<EnemyDied>.Subscribe(OnDeath);
+        }
+
+        private void Start()
+        {
+            _waves = WaveManager.Current;
+            if (_waves != null) _waves.PhaseChanged += OnPhaseChanged;
         }
 
         private void OnDestroy()
         {
-            if (_session != null) _session.UnregisterHandler(Msg);
+            EventBus<EnemyDied>.Unsubscribe(OnDeath);
+            if (_waves != null) _waves.PhaseChanged -= OnPhaseChanged;
+            if (_session == null) return;
+            _session.UnregisterHandler(Msg);
+            _session.UnregisterHandler(CancelMsg);
+        }
+
+        private void OnPhaseChanged(RunPhase from, RunPhase to)
+        {
+            if (from != RunPhase.Surge) return;
+            _nextVolley.Clear();
+            ClearZones();
+        }
+
+        private void OnDeath(EnemyDied death)
+        {
+            if (IsAuthority && death.Enemy != null && death.Definition.IsBoss) Retire(death.Enemy.SlotId);
+        }
+
+        private void Retire(ushort slot)
+        {
+            if (!_nextVolley.Remove(slot)) return;
+            ClearZones(slot);
+            if (!_session.IsHost || _session.RemotePeerCount == 0) return;
+            // Use the same reliable ordered channel as the volley, independent of enemy snapshots.
+            using var w = new FastBufferWriter(sizeof(ushort), Allocator.Temp);
+            w.WriteValueSafe(slot);
+            _session.SendToRemoteClients(CancelMsg, w, NetworkDelivery.ReliableSequenced);
+        }
+
+        private void OnCancel(ulong sender, FastBufferReader r)
+        {
+            if (IsAuthority || sender != 0) return;
+            r.ReadValueSafe(out ushort slot);
+            ClearZones(slot);
+        }
+
+        private void ClearZones(ushort? slot = null)
+        {
+            for (int i = _zones.Count - 1; i >= 0; i--)
+            {
+                var entry = _zones[i];
+                if (slot.HasValue && entry.Slot != slot.Value) continue;
+                _zones.RemoveAt(i);
+                if (entry.Zone == null) continue;
+                // Destroy is deferred. Stop this frame's burst and pool tick immediately.
+                entry.Zone.gameObject.SetActive(false);
+                Destroy(entry.Zone.gameObject);
+            }
         }
 
         private void Update()
         {
-            if (!IsAuthority) return;
+            _zones.RemoveAll(entry => entry.Zone == null);
+            if (!IsAuthority || (_waves != null && _waves.Phase != RunPhase.Surge)) return;
             EnemyManager em = EnemyManager.Current;
             if (em == null) return;
             double now = Time.timeAsDouble;
@@ -56,20 +117,23 @@ namespace Deadfall.Game
                 if (boss == null || !boss.IsAlive || boss.Definition == null || !boss.Definition.IsBoss) continue;
                 float interval = ArenaHazardRules.Interval(boss.Phase);
                 if (interval <= 0f) continue;
-                if (!_nextVolley.TryGetValue(boss, out double at))
+                if (!_nextVolley.TryGetValue(boss.SlotId, out double at))
                 {
-                    _nextVolley[boss] = now + 2.5; // a breath after the phase change roar
+                    _nextVolley[boss.SlotId] = now + 2.5; // a breath after the phase change roar
                     continue;
                 }
                 if (now < at) continue;
-                _nextVolley[boss] = now + interval;
+                _nextVolley[boss.SlotId] = now + interval;
                 Volley(boss);
             }
             // Forget bosses that died or were pooled.
             _gone.Clear();
-            foreach (KeyValuePair<Enemy, double> kv in _nextVolley)
-                if (kv.Key == null || !kv.Key.IsAlive) _gone.Add(kv.Key);
-            foreach (Enemy e in _gone) _nextVolley.Remove(e);
+            foreach (ushort slot in _nextVolley.Keys)
+            {
+                Enemy owner = em.FindBySlot(slot);
+                if (owner == null || !owner.IsAlive) _gone.Add(slot);
+            }
+            foreach (ushort slot in _gone) Retire(slot);
         }
 
         private void Volley(Enemy boss)
@@ -94,36 +158,41 @@ namespace Deadfall.Game
                 float d = n < _targets.Count ? _rng.Range(0f, ArenaHazardRules.Scatter) : _rng.Range(2.5f, 4.5f); // extras land beside them
                 Vector3 p = target.position + new Vector3(Mathf.Cos(a) * d, 0f, Mathf.Sin(a) * d);
                 if (NavMesh.SamplePosition(p, out NavMeshHit hit, 2f, NavMesh.AllAreas)) p = hit.position;
-                Spawn(p, brood, true);
-                Send(p, brood);
+                Spawn(p, brood, true, boss.SlotId);
+                Send(p, brood, boss.SlotId);
             }
         }
 
-        private void Send(Vector3 p, bool brood)
+        private void Send(Vector3 p, bool brood, ushort slot)
         {
             if (_session == null || !_session.IsHost || _session.RemotePeerCount == 0) return;
             using (var w = new FastBufferWriter(16, Allocator.Temp))
             {
                 w.WriteValueSafe(p);
                 w.WriteValueSafe(brood ? (byte)1 : (byte)0);
+                w.WriteValueSafe(slot);
                 _session.SendToRemoteClients(Msg, w, NetworkDelivery.ReliableSequenced);
             }
         }
 
         private void OnMessage(ulong sender, FastBufferReader r)
         {
-            if (_session.IsHost) return;
+            if (IsAuthority || sender != 0 || (_waves != null && _waves.Phase != RunPhase.Surge)) return;
             r.ReadValueSafe(out Vector3 p);
             r.ReadValueSafe(out byte brood);
-            Spawn(p, brood == 1, false);
+            ushort slot = 0;
+            if (r.Length - r.Position >= sizeof(ushort)) r.ReadValueSafe(out slot);
+            Spawn(p, brood == 1, false, slot);
         }
 
-        private void Spawn(Vector3 p, bool brood, bool authority)
+        private void Spawn(Vector3 p, bool brood, bool authority, ushort slot)
         {
             var go = new GameObject(brood ? "Brood rupture" : "Acid rupture");
             go.transform.SetParent(transform, false);
             go.transform.position = p;
-            go.AddComponent<RuptureZone>().Init(brood, authority);
+            var zone = go.AddComponent<RuptureZone>();
+            zone.Init(brood, authority);
+            _zones.Add((slot, zone));
         }
     }
 }

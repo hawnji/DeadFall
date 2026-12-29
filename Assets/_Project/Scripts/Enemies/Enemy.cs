@@ -8,6 +8,13 @@ using UnityEngine.AI;
 
 namespace Deadfall.Enemies
 {
+    public struct EnemyDamaged
+    {
+        public Enemy Enemy;
+        public GameObject Source;
+        public float Amount;
+    }
+
     /// <summary>Raised once when an enemy dies.</summary>
     public struct EnemyDied
     {
@@ -834,6 +841,7 @@ namespace Deadfall.Enemies
             float applied = Mathf.Min(_health, info.Amount * DamageModifiers.For(info, gameObject));
             if (applied <= 0f) return 0f;
             _health -= applied;
+            EventBus<EnemyDamaged>.Publish(new EnemyDamaged { Enemy = this, Source = info.Source, Amount = applied });
             double now = Time.timeAsDouble;
             _lastDamagedAt = now;
             _brain.OnDamaged(applied, now);

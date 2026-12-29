@@ -75,6 +75,7 @@ namespace Deadfall.Game
         private MissionTemplate _mission;
         private bool _pendingOperation;
 
+        internal Dictionary<ushort, ObjectiveProp>.ValueCollection Props => _props.Values;
         public IReadOnlyList<Objective> Objectives => _tracker.All;
         public bool IsOperation { get; private set; }
         public string MissionName => _mission != null ? _mission.Name : (IsOperation ? EnvironmentMission.Name : null);
