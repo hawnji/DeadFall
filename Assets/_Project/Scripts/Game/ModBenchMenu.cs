@@ -171,6 +171,7 @@ namespace Deadfall.Game
             _gun = holder;
             GameObject model = ModelLibrary.Spawn(WeaponViewmodel.ModelId(_def), holder.transform, slot => ModelLibrary.SlotFromAccent(slot, _def.PlaceholderColor));
             if (model == null) return;
+            WeaponFinish.Apply(model, _preview.Tier);
             WeaponDresser.Fit(holder.transform, _def, _preview, WeaponViewmodel.MuzzlePoint(_def), 0);
             // Frame the gun with its parts (bounds in the holder's space, ignoring hidden parts).
             var b = new Bounds();

@@ -253,7 +253,9 @@ namespace Deadfall.DebugTools
             if (_motor != null && _motor.IsSprinting) flags |= 16;
             if (_motor != null && !_motor.IsGrounded) flags |= 32;
             float health01 = _health != null ? _health.Normalized : 1f;
-            int weaponIndex = _playerWeapons != null ? WeaponCatalog.IndexOf(_playerWeapons.CurrentDefinition) : -1;
+            // Upper two pose bits carry the equipped finish without increasing packet size.
+            flags |= (byte)((int)(_playerWeapons?.CurrentMods?.Tier ?? WeaponTier.Standard) << 6);
+            int weaponIndex = _playerWeapons != null && !_playerWeapons.ForgingCurrent ? WeaponCatalog.IndexOf(_playerWeapons.CurrentDefinition) : -1;
             byte weapon = weaponIndex >= 0 && weaponIndex < byte.MaxValue ? (byte)weaponIndex : byte.MaxValue;
             byte bleed = _health != null && _health.IsDowned ? (byte)Mathf.RoundToInt(_health.BleedOut01 * 255f) : (byte)0;
             WriteState(_session.LocalClientId, pos, yaw, pitch, flags, health01, weapon, ulong.MaxValue, bleed);
@@ -300,7 +302,7 @@ namespace Deadfall.DebugTools
             if (proxy.Disconnected) return; // a held slot; the player comes back under a new id
             proxy.SetTarget(pos, yaw, pitch, (flags & 1) != 0, (flags & 2) != 0, health01, (flags & 4) != 0, bleed / 255f);
             proxy.SetPose((flags & 8) != 0, (flags & 16) != 0, (flags & 32) != 0);
-            proxy.SetWeapon(weapon == byte.MaxValue ? null : WeaponCatalog.At(weapon));
+            proxy.SetWeapon(weapon == byte.MaxValue ? null : WeaponCatalog.At(weapon), (WeaponTier)(flags >> 6));
         }
 
         private void OnPlayerLeft(ulong sender, FastBufferReader r)

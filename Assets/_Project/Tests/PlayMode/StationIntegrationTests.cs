@@ -53,6 +53,29 @@ namespace Deadfall.Tests.PlayMode
         }
 
         [Test]
+        public void EveryForgeFinishIsDistinctAndLeavesStandardIntact()
+        {
+            foreach (var def in WeaponCatalog.All)
+            {
+                var id = def.ContentId.Replace('.', '_');
+                var original = ModelLibrary.Spawn(id, _root);
+                Assert.IsNotNull(original, id);
+                Material[] Slots(GameObject go) => go.GetComponentsInChildren<Renderer>(true)
+                    .SelectMany(r => r.sharedMaterials).ToArray();
+                var standard = Slots(original);
+                foreach (var tier in new[] { WeaponTier.Refined, WeaponTier.Prototype })
+                {
+                    var model = ModelLibrary.Spawn(id, _root);
+                    WeaponFinish.Apply(model, tier);
+                    var finished = Slots(model);
+                    Assert.IsTrue(finished.Any(m => m.name == $"Forge {tier} 0"), id);
+                    Assert.IsTrue(finished.Any(m => m.name == $"Forge {tier} 2"), id);
+                    CollectionAssert.AreEqual(standard, Slots(original), id);
+                }
+            }
+        }
+
+        [Test]
         public void BenchAndForgeCloseOnWorkAndReset()
         {
             var bench = ModBench.Create(_root, Vector3.zero, 0);
@@ -68,11 +91,21 @@ namespace Deadfall.Tests.PlayMode
             Assert.Less(start * carriage.bounds.center.x, 0);
             Pose(bench, 1);
             Assert.AreEqual(rest, jaw.bounds.center.x, .001f);
-            var ram = Part(forge, "Hydraulicram");
-            Pose(forge, .5f);
-            Assert.AreEqual(-.201f, ram.localPosition.y, .001f);
-            Pose(forge, 1);
-            Assert.AreEqual(0, ram.localPosition.y, .001f);
+            Assert.IsTrue(forge.RigReady);
+            Assert.AreEqual(5f, WeaponForge.Duration);
+            var lift = forge.transform.Find("Model_station_weapon_forge/Elevator");
+            var scanner = forge.transform.Find("Model_station_weapon_forge/Scanner");
+            var liftRest = lift.localPosition;
+            var left = scanner.localPosition;
+            void Frame(float f) => typeof(WeaponForge).GetMethod("Pose", Private).Invoke(forge, new object[] { f });
+            Frame(52);
+            Assert.AreEqual(liftRest.y + .123f, lift.localPosition.y, .001f);
+            Frame(75);
+            Assert.AreEqual(1.088f, left.x - scanner.localPosition.x, .001f);
+            Frame(120);
+            Assert.AreEqual(liftRest, lift.localPosition);
+            Frame(0);
+            Assert.AreEqual(left, scanner.localPosition);
         }
 
         [Test]

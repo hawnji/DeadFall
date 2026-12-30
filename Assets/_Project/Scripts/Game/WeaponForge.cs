@@ -11,7 +11,7 @@ namespace Deadfall.Game
     /// Prototype) for Field Credits, keeping its attachments and adding one. One per map, built on every peer by
     /// <see cref="PerkMachineDirector"/>. The root sits on the floor in front of the wall, facing into the room (+z).
     /// </summary>
-    public sealed class WeaponForge : MonoBehaviour, IInteractable
+    public sealed partial class WeaponForge : MonoBehaviour, IInteractable
     {
         public static WeaponForge Create(Transform parent, Vector3 floor, float yaw)
         {
@@ -20,7 +20,7 @@ namespace Deadfall.Game
             root.transform.SetPositionAndRotation(floor, Quaternion.Euler(0f, yaw, 0f));
             var f = root.AddComponent<WeaponForge>();
             StationLabels.Add(root.transform, "Weapon Forge", new Color(1f, 0.6f, 0.3f), 2.3f);
-            var motion = StationMotion.Install(root, "weapon_forge", new Vector3(0, .45f, 0), new Vector3(1.5f, .9f, .7f));
+            var motion = StationMotion.Install(root, "weapon_forge", new Vector3(0, 1f, 0), new Vector3(1.48f, 2f, .76f));
             if (!motion)
             {
                 Color steel = new Color(0.22f, 0.23f, 0.25f), dark = new Color(0.1f, 0.1f, 0.11f), copper = new Color(0.72f, 0.42f, 0.2f);
@@ -49,7 +49,8 @@ namespace Deadfall.Game
             light.intensity = motion ? .18f : 1.1f;
             light.color = new Color(1f, 0.6f, 0.35f);
             light.shadows = LightShadows.None;
-            InteractGlow.Add(root, InteractGlow.PowerUps, () => PerkMachine.Running, detailed: motion);
+            InteractGlow.Add(root, InteractGlow.PowerUps, () => PerkMachine.Running && !f.Busy, detailed: motion);
+            f.Initialize(motion, light);
             return f;
         }
 
@@ -57,6 +58,7 @@ namespace Deadfall.Game
 
         public string InteractPrompt(GameObject player)
         {
+            if (Busy) return $"Forging {ActiveWeapon.DisplayName} ({Remaining:0.0}s)";
             if (!PerkMachine.Running) return "Weapon Forge (start a run to use)";
             PlayerWeapons w = Weapons(player);
             WeaponDefinition def = w != null ? w.CurrentDefinition : null;
@@ -69,7 +71,7 @@ namespace Deadfall.Game
 
         public bool CanInteract(GameObject player)
         {
-            if (!PerkMachine.Running) return false;
+            if (Busy || !PerkMachine.Running) return false;
             PlayerWeapons w = Weapons(player);
             if (w == null || w.CurrentDefinition == null) return false;
             return LootRules.ForgePrice(w.CurrentMods != null ? w.CurrentMods.Tier : WeaponTier.Standard) > 0;

@@ -77,7 +77,7 @@ namespace Deadfall.Game
 
         public bool CanInteract(GameObject player)
         {
-            if (!PerkMachine.Running) return false;
+            if (!PerkMachine.Running || Weapons(player)?.ForgingCurrent == true) return false;
             WeaponDefinition def = Weapons(player)?.CurrentDefinition;
             return def != null && def.Kind == WeaponKind.Firearm;
         }

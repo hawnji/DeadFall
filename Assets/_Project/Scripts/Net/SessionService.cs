@@ -314,7 +314,7 @@ namespace Deadfall.Net
         }
 
         // Change the wire revision when message layouts change within a release.
-        private static string CompatibilityId => $"Deadfall/{BuildInfo.Version}/3";
+        private static string CompatibilityId => $"Deadfall/{BuildInfo.Version}/4";
 
         private static void ApproveBuild(NetworkManager.ConnectionApprovalRequest request,
             NetworkManager.ConnectionApprovalResponse response)
@@ -431,7 +431,8 @@ namespace Deadfall.Net
         /// <summary>Host only: sends to every remote player except <paramref name="exceptClientId"/>.</summary>
         public void SendToRemoteClients(string messageName, FastBufferWriter writer, NetworkDelivery delivery, ulong exceptClientId = ulong.MaxValue)
         {
-            if (!IsHost) return;
+            // NGO can deliver disconnect callbacks after disposing the messaging manager.
+            if (!IsHost || !_network || _network.ShutdownInProgress || _network.CustomMessagingManager == null) return;
             _sendList.Clear();
             IReadOnlyList<ulong> ids = _network.ConnectedClientsIds;
             for (int i = 0; i < ids.Count; i++)

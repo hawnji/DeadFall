@@ -212,14 +212,13 @@ namespace Deadfall.Player
         }
 
         /// <summary>Puts a weapon in a slot (full ammo) and equips it.</summary>
-        public void ReplaceSlot(int index, WeaponDefinition def, WeaponMods mods)
+        public void ReplaceSlot(int index, WeaponDefinition def, WeaponMods mods, bool equip = true)
         {
             if (def == null || index < 0 || index >= _slots.Count) return;
             _slots[index] = MakeSlot(def, mods);
             if (index < _loadout.Count) { _loadout[index] = def; while (_loadoutMods.Count <= index) _loadoutMods.Add(null); _loadoutMods[index] = mods; }
             ApplyReserveCaps(true);
-            _current = -1;
-            Equip(index);
+            if (equip) { _current = -1; Equip(index); }
             LoadoutChanged?.Invoke();
         }
 
@@ -281,6 +280,27 @@ namespace Deadfall.Player
 
         public int SlotCount => _slots.Count;
         public int CurrentIndex => _current;
+        private Slot _forging;
+        public bool ForgingCurrent => _current >= 0 && _forging != null && _slots[_current] == _forging;
+        public void BeginForge(WeaponDefinition def)
+        {
+            int index = CurrentDefinition == def ? _current : SlotFor(def);
+            if (DefinitionAt(index) != def) return;
+            _forging = _slots[index];
+            _forging.Firearm?.CancelReload();
+            if (ForgingCurrent && _viewmodel) _viewmodel.gameObject.SetActive(false);
+        }
+
+        public bool EndForge(WeaponMods result)
+        {
+            int index = _forging == null ? -1 : _slots.IndexOf(_forging);
+            bool held = ForgingCurrent;
+            _forging = null;
+            if (held && _viewmodel) _viewmodel.gameObject.SetActive(true);
+            if (index < 0 || result == null) return false; // never overwrite a pickup or a new run
+            ReplaceSlot(index, DefinitionAt(index), result, held);
+            return true;
+        }
         public WeaponDefinition CurrentDefinition => _current >= 0 ? _slots[_current].Definition : null;
         public int Magazine => CurrentFirearm?.Magazine ?? 0;
         public int Reserve => CurrentFirearm?.Reserve ?? 0;
@@ -321,6 +341,7 @@ namespace Deadfall.Player
 
         private void BuildSlots()
         {
+            _forging = null;
             _slots.Clear();
             for (int i = 0; i < _loadout.Count; i++)
             {
@@ -362,7 +383,11 @@ namespace Deadfall.Player
                 _equipEnd = now + _meleeEquipSeconds / _handling.EquipSpeed;
                 if (_look != null) _look.AimFovMultiplier = 1f;
             }
-            if (_viewmodel != null) _viewmodel.Show(slot.Definition, slot.Mods);
+            if (_viewmodel != null)
+            {
+                _viewmodel.gameObject.SetActive(!ForgingCurrent);
+                _viewmodel.Show(slot.Definition, slot.Mods);
+            }
             WeaponEquipped?.Invoke(_current);
         }
 
@@ -391,6 +416,12 @@ namespace Deadfall.Player
                 if (side >= 0 && side != _current) Equip(side);
             }
             else HandleSwap(f);
+            if (ForgingCurrent)
+            {
+                _aimBlend = 0f;
+                if (_status != null) { _status.AimBlend = 0f; _status.SprintBlocked = false; }
+                return;
+            }
             slot = _slots[_current];
             RefreshHandling(slot);
             bool equipping = now < _equipEnd;

@@ -241,33 +241,7 @@ box((-.53,.041,1.258),.052,.1,.535,gun,.01)
 box((-.53,-.097,1.488),.078,.353,.082,mint,.016)
 box((-.53,-.105,1.44),.058,.28,.015,teal)
 move(part('Inspection carriage'),(.829,0,0),.32,.59,.64,.88)
-begin('02   WEAPON FORGE')
-bench(rust,'F / 02')
-for j in S:
-    x=-.137+j*.375
-    cyl((x,0,1.414),.047,.872,silver)
-    for z in (1.09,1.789):cyl((x,0,z),.071,.182,gun)
-    for i in range(6):cyl((x,0,1.721+i*.025),.074,.013,copper)
-    cable([(x,.05,1.08),(x+j*.076,.065,1.22),(x+j*.084,.078,1.72),(x,.105,1.878)],.023,copper)
-box((-.137,0,1.79),.968,.46,.208,rust,.045,.015)
-label('FORGE   /   02',-.137,-.234,1.80,.12)
-hazard((-.137,-.234,1.724),.848,.043,17)
-box((-.137,-.025,1.071),.665,.405,.174,gun,.045,.015)
-box((-.137,-.025,1.17),.548,.364,.035,silver,.014)
-box((-.137,-.04,1.211),.399,.174,.058,orange,.014)
-for i in range(7):box((-.137+.049*(i-3),-.046,1.242),.02,.18,.014,brass)
-for j in range(3):
-    x=.395+.099*j
-    cyl((x,.073,1.38),.041,.728,copper)
-    for k in range(6):cyl((x,.073,1.225+k*.055),.044,.02,orange if k%2 else gun)
-dial(.48,-.084,1.729,.126,rust);pad(.527,-.149,1.133,orange)
-box((.504,.025,1.072),.339,.338,.163,black,.021)
-part('Induction frame')
-cyl((-.137,0,1.744),.116,.41,silver);box((-.137,0,1.577),.659,.356,.125,gray,.023,.012)
-box((-.137,-.019,1.482),.44,.248,.069,black,.013)
-hazard((-.137,-.181,1.57),.599,.073,11)
-move(part('Hydraulic ram'),(0,0,-.201),.16,.46,.56,.86)
-
+# 02 Weapon Forge Mk II is exported by weapon_forge.py.
 begin('03   AMMO')
 trim(0,.12,1.499,.969,1.34,gun,.08)
 box((0,.045,1.489),.886,.24,1.19,olive,.04,.02)
@@ -443,14 +417,14 @@ def join(objects,active):
     if len(objects)>1:bpy.ops.object.join()
     return bpy.context.object
 
-ids=['mod_bench','weapon_forge','ammo','syringe','gun_dispenser',
+ids=['mod_bench','ammo','syringe','gun_dispenser',
      'swift_hands','iron_hide','field_medic','fleet_foot']
 for ix,root in enumerate(roots):
     root.location.x=0
     bpy.context.view_layer.update()
     moving=[item[0] for item in motion if item[0].parent==root]
     children=[o for o in root.children_recursive if o.type in ('MESH','FONT') and o not in moving]
-    if ix==3:
+    if ids[ix]=='syringe':
         marker=next(o for o in children if o.name=='REVIVE')
         children.remove(marker)
         moving[0]=join([marker,moving[0]],moving[0])

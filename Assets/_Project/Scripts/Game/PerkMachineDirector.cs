@@ -23,7 +23,7 @@ namespace Deadfall.Game
     public sealed class PerkMachineDirector : MonoBehaviour, IWeaponHandlingSource
     {
         private const string Msg = "df.perk";
-        private const byte OpBuy = 0, OpGrant = 1, OpForge = 2, OpModBuild = 3;
+        private const byte OpBuy = 0, OpGrant = 1, OpForge = 2, OpModBuild = 3, OpForgeCycle = 4;
         private const float UseRange = 4f;
 
         public const float SwiftReload = 1.5f, SwiftEquip = 1.3f;
@@ -226,7 +226,7 @@ namespace Deadfall.Game
         /// <summary>The local player pressed F on the forge with <paramref name="weapons"/>' current gun in hand.</summary>
         public void RequestForge(PlayerWeapons weapons)
         {
-            if (weapons == null || _forge == null) return;
+            if (weapons == null || _forge == null || _forge.Busy) return;
             WeaponDefinition def = weapons.CurrentDefinition;
             if (def == null) return;
             WeaponMods mods = weapons.CurrentMods ?? WeaponMods.Standard();
@@ -253,7 +253,7 @@ namespace Deadfall.Game
         /// </summary>
         public void RequestModBuild(PlayerWeapons weapons, WeaponMods desired)
         {
-            if (weapons == null || _bench == null || desired == null) return;
+            if (weapons == null || weapons.ForgingCurrent || _bench == null || desired == null) return;
             WeaponDefinition def = weapons.CurrentDefinition;
             if (def == null || def.Kind != WeaponKind.Firearm) return;
             WeaponMods current = weapons.CurrentMods ?? WeaponMods.Standard();
@@ -286,6 +286,19 @@ namespace Deadfall.Game
         private void OnMessage(ulong sender, FastBufferReader r)
         {
             r.ReadValueSafe(out byte op);
+            if (op == OpForgeCycle)
+            {
+                if (_session.Role != SessionRole.Client || sender != NetworkManager.ServerClientId || !_forge) return;
+                r.ReadValueSafe(out ulong seed);
+                if (MapSession.Current == null || seed != MapSession.Current.Seed) return;
+                r.ReadValueSafe(out double started);
+                r.ReadValueSafe(out ulong buyer);
+                r.ReadValueSafe(out byte weapon);
+                var before = ReadMods(r);
+                var after = ReadMods(r);
+                _forge.Play(started, buyer, WeaponCatalog.At(weapon), before, after);
+                return;
+            }
             if (op == OpGrant)
             {
                 if (_session.IsHost) return;
@@ -348,7 +361,7 @@ namespace Deadfall.Game
 
         private void HandleForge(ulong who, WeaponDefinition def, WeaponMods mods)
         {
-            if (_forge == null || def == null || mods == null) return;
+            if (_forge == null || def == null || mods == null || _forge.Busy || mods.Tier >= WeaponTier.Prototype) return;
             if (!CanUse(who, _forge.transform.position, out WaveManager waves, out RunEconomy economy)) return;
             int price = LootRules.ForgePrice(mods.Tier);
             if (price <= 0) return;
@@ -358,9 +371,22 @@ namespace Deadfall.Game
                 return;
             }
             WeaponMods up = LootRules.Upgrade(_forgeRng, mods, def.Category, def.ContentId);
-            economy.GiveWeapon(who, def, up);
-            MapSession.Current?.StationPurchased(StationUse.Forge);
-            GameAudio.Play(SfxId.Explosion, _forge.transform.position + Vector3.up * 1.1f, 0.35f);
+            // One reliable, host-issued receipt is both the animation and the buyer's deferred grant.
+            double started = StationMotion.Now;
+            _forge.Play(started, who, def, mods, up);
+            if (!_session.IsHost || _session.RemotePeerCount == 0) return;
+            byte[] before = mods.Encode(), after = up.Encode();
+            using var w = new FastBufferWriter(32 + before.Length + after.Length, Allocator.Temp);
+            w.WriteValueSafe(OpForgeCycle);
+            w.WriteValueSafe(MapSession.Current.Seed);
+            w.WriteValueSafe(started);
+            w.WriteValueSafe(who);
+            w.WriteValueSafe((byte)WeaponCatalog.IndexOf(def));
+            w.WriteValueSafe((byte)before.Length);
+            foreach (byte b in before) w.WriteValueSafe(b);
+            w.WriteValueSafe((byte)after.Length);
+            foreach (byte b in after) w.WriteValueSafe(b);
+            _session.SendToRemoteClients(Msg, w, NetworkDelivery.ReliableSequenced);
         }
 
         private void HandleModBuild(ulong who, WeaponDefinition def, WeaponMods current, WeaponMods desired)

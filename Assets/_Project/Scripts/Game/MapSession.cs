@@ -667,7 +667,6 @@ namespace Deadfall.Game
             switch (kind)
             {
                 case StationUse.Bench: station = perks?.Bench; break;
-                case StationUse.Forge: station = perks?.Forge; break;
                 case StationUse.Perk:
                     if (!perks || index >= perks.Machines.Count) return;
                     station = perks.Machines[index];

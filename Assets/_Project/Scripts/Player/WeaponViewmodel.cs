@@ -126,7 +126,7 @@ namespace Deadfall.Player
 
             bool melee = def.Kind == WeaponKind.Melee;
             Vector3 muzzleAt;
-            if (TryShowModel(def, out muzzleAt))
+            if (TryShowModel(def, mods, out muzzleAt))
             {
                 _muzzle = new GameObject("Muzzle").transform;
                 _muzzle.SetParent(_model, false);
@@ -310,11 +310,12 @@ namespace Deadfall.Player
         /// <summary>
         /// The weapon's Blender model (T-58), named after its content id ("weapon.halberd_ar" -> "weapon_halberd_ar").
         /// </summary>
-        private bool TryShowModel(WeaponDefinition def, out Vector3 muzzle)
+        private bool TryShowModel(WeaponDefinition def, WeaponMods mods, out Vector3 muzzle)
         {
             muzzle = Vector3.zero;
             GameObject model = ModelLibrary.Spawn(ModelId(def), _model, slot => ModelLibrary.SlotFromAccent(slot, def.PlaceholderColor));
             if (model == null) return false;
+            WeaponFinish.Apply(model, mods?.Tier ?? WeaponTier.Standard);
             foreach (Transform t in model.GetComponentsInChildren<Transform>(true)) t.gameObject.layer = gameObject.layer;
             foreach (Renderer r in model.GetComponentsInChildren<Renderer>(true))
             {

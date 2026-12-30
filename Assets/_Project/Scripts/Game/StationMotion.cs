@@ -23,7 +23,8 @@ namespace Deadfall.Game
         private double _started;
         private const float Duration = 1.35f;
         public Transform Lift { get; private set; }
-        public bool Cycling => enabled && Lift == null;
+        public bool Cycling => _forge ? _forge.Busy : enabled && Lift == null;
+        private WeaponForge _forge;
         internal static double Now => SessionService.Current != null ? SessionService.Current.HostTime : Time.timeAsDouble;
 
         internal static string PerkId(PerkKind perk) => perk switch
@@ -70,7 +71,7 @@ namespace Deadfall.Game
                     Add("Inspectioncarriage", Vector3.left * .829f, .32f, .59f, .64f, .88f);
                     break;
                 case "weapon_forge":
-                    Add("Hydraulicram", Vector3.down * .201f, .16f, .46f, .56f, .86f);
+                    _forge = GetComponent<WeaponForge>();
                     break;
                 case "ammo":
                     Add("Resupplydrawer", Vector3.forward * .229f, .19f, .44f, .72f, .93f);

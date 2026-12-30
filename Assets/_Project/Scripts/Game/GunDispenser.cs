@@ -17,6 +17,7 @@ namespace Deadfall.Game
         private Transform _pivot;
         private GameObject _shown;
         private WeaponDefinition _shownDef;
+        private WeaponTier _shownTier;
         private Material _window;
         private Light _beacon;
         private StationMotion _motion;
@@ -105,12 +106,15 @@ namespace Deadfall.Game
 
         private void Show(WeaponDefinition def)
         {
-            if (def == _shownDef) return;
+            WeaponTier tier = State == Mode.Offering ? OfferMods?.Tier ?? WeaponTier.Standard : WeaponTier.Standard;
+            if (def == _shownDef && tier == _shownTier) return;
+            _shownTier = tier;
             if (_shown != null) { _shown.SetActive(false); Destroy(_shown); }
             _shown = null;
             _shownDef = def;
             if (def == null) return;
             GameObject model = ModelLibrary.Spawn(def.ContentId.Replace('.', '_'), _pivot, slot => ModelLibrary.SlotFromAccent(slot, def.PlaceholderColor));
+            WeaponFinish.Apply(model, tier);
             if (model != null)
             {
                 MeshFilter mf = model.GetComponentInChildren<MeshFilter>();

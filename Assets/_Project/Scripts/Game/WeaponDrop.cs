@@ -60,6 +60,7 @@ namespace Deadfall.Game
             pivot.SetParent(root.transform, false);
             pivot.localPosition = body.transform.localPosition;
             GameObject model = ModelLibrary.Spawn(def.ContentId.Replace('.', '_'), pivot, slot => ModelLibrary.SlotFromAccent(slot, def.PlaceholderColor));
+            WeaponFinish.Apply(model, d.Mods.Tier);
             if (model != null)
             {
                 MeshFilter mf = model.GetComponentInChildren<MeshFilter>();

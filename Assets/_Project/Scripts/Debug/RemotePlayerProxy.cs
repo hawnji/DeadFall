@@ -25,6 +25,7 @@ namespace Deadfall.DebugTools
         private Transform _bodyModel;
         private GameObject _weaponModel;
         private WeaponDefinition _weaponShown;
+        private WeaponTier _shownTier;
         private bool _hasModels;
 
         /// <summary>Where the held weapon's model origin sits under the aim (matches player_head's hands).</summary>
@@ -263,13 +264,17 @@ namespace Deadfall.DebugTools
         }
 
         /// <summary>Shows the model of the weapon this teammate is holding (null keeps the current one).</summary>
-        public void SetWeapon(WeaponDefinition def)
+        public void SetWeapon(WeaponDefinition def, WeaponTier tier = WeaponTier.Standard)
         {
-            if (!_hasModels || def == null || def == _weaponShown) return;
+            if (!_hasModels) return;
+            if (_weaponModel) _weaponModel.SetActive(def != null);
+            if (def == null || (def == _weaponShown && _shownTier == tier)) return;
+            _shownTier = tier;
             if (_weaponModel != null) Destroy(_weaponModel);
             _weaponShown = def;
             Transform holder = _skinned ? (_weaponMount != null ? _weaponMount : _chest) : _arms != null ? _arms : _aim;
             _weaponModel = ModelLibrary.Spawn(def.ContentId.Replace('.', '_'), holder, slot => ModelLibrary.SlotFromAccent(slot, def.PlaceholderColor));
+            WeaponFinish.Apply(_weaponModel, tier);
             if (_weaponModel != null && _skinned)
             {
                 // At low ready in both hands: turned left and angled down at rest (the chest then carries the aim).
