@@ -109,7 +109,12 @@ namespace Deadfall.Encounters
         public bool Owns(Enemy e) => e != null && _alive.Contains(e);
 
         /// <summary>Stops tracking an enemy (it died or despawned). Returns true if it was one of ours.</summary>
-        public bool Forget(Enemy e) => e != null && _alive.Remove(e);
+        public bool Forget(Enemy e)
+        {
+            if (!e) return false;
+            _tail.Remove(e);
+            return _alive.Remove(e);
+        }
 
         public void Begin(SurgePlan plan, ulong seed, double now)
         {
@@ -120,7 +125,7 @@ namespace Deadfall.Encounters
             Skipped = 0;
             _nextSpawnAt = now;
             QueueBlocked = false;
-            _lastTailCount = 0;
+            _tail.Clear();
             _pairPoint = -1;
             for (int i = 0; i < _busyUntil.Count; i++) _busyUntil[i] = 0.0;
             _rng = new DeterministicRandom(seed ^ ((ulong)plan.Surge * 0xD1B54A32D192ED03UL));
@@ -168,13 +173,20 @@ namespace Deadfall.Encounters
 
         private readonly List<Vector3> Anchors = new List<Vector3>(4);
         private double _checkPathsAt;
-        private int _lastTailCount;
-
-        private bool CanReachSquad(Enemy enemy, NavMeshPath path)
+        public const int TailSize = 5;
+        private const float TailGrace = 12f, VerifyDelay = 5f;
+        private struct TailCheck
         {
-            if (!NavMesh.SamplePosition(enemy.transform.position, out var start, 1f, NavMesh.AllAreas)) return false;
+            public ushort Slot;
+            public Vector3 Position;
+            public int Attempts;
+        }
+        private readonly Dictionary<Enemy, TailCheck> _tail = new Dictionary<Enemy, TailCheck>(TailSize);
+
+        private bool CanReachSquad(Vector3 position, NavMeshPath path)
+        {
             foreach (var anchor in Anchors)
-                if (NavMesh.CalculatePath(start.position, anchor, NavMesh.AllAreas, path)
+                if (NavMesh.CalculatePath(position, anchor, NavMesh.AllAreas, path)
                     && path.status == NavMeshPathStatus.PathComplete) return true;
             return false;
         }
@@ -185,6 +197,11 @@ namespace Deadfall.Encounters
         /// </summary>
         public int RegroupStragglers(bool unreachableOnly = false)
         {
+            return Regroup(unreachableOnly, false);
+        }
+
+        private void CollectAnchors()
+        {
             Anchors.Clear();
             IReadOnlyList<ISquadMember> squad = SquadMembers.All;
             for (int i = 0; i < squad.Count; i++)
@@ -193,6 +210,11 @@ namespace Deadfall.Encounters
                 if (m == null || (m is UnityEngine.Object o && !o) || m.Disconnected || m.Life != LifeState.Alive || !m.Body) continue;
                 if (NavMesh.SamplePosition(m.Body.position, out var floor, 2f, NavMesh.AllAreas)) Anchors.Add(floor.position);
             }
+        }
+
+        private int Regroup(bool unreachableOnly, bool verifyTail)
+        {
+            CollectAnchors();
             if (Anchors.Count == 0) return 0;
             var path = new NavMeshPath();
             int moved = 0;
@@ -200,19 +222,40 @@ namespace Deadfall.Encounters
             _cullBuffer.AddRange(_alive);
             foreach (Enemy e in _cullBuffer)
             {
-                if (e == null || !e.IsAlive) continue;
-                if ((unreachableOnly || (e.Definition != null && e.Definition.IsBoss)) && CanReachSquad(e, path)) continue;
+                if (e == null || !e.IsAlive || e.InVent) continue;
+                bool boss = e.Definition != null && e.Definition.IsBoss;
+                Vector3 pos = e.transform.position;
+                bool reachable = NavMesh.SamplePosition(pos, out var start, 1f, NavMesh.AllAreas)
+                    && CanReachSquad(start.position, path);
                 bool nearby = false;
                 foreach (var p in Anchors)
-                    if ((p - e.transform.position).sqrMagnitude < 25f && CanReachSquad(e, path)) { nearby = true; break; }
-                if (nearby) continue;
+                    if ((p - pos).sqrMagnitude < 25f) { nearby = true; break; }
+
+                // Warp success alone does not mean the agent resumed pursuit. Check the same
+                // life of this pooled enemy, independently of other kills and their timers.
+                bool tracked = _tail.TryGetValue(e, out var prior) && prior.Slot == e.SlotId;
+                bool stalled = tracked && (pos - prior.Position).sqrMagnitude < 1f &&
+                    (e.State == EnemyState.Chase || e.State == EnemyState.Idle);
+                if (reachable && (nearby || boss || (unreachableOnly && !(verifyTail && stalled))))
+                {
+                    if (verifyTail) Track(e, 0);
+                    continue;
+                }
+                if (verifyTail && tracked && prior.Attempts >= 2 && !boss && (!reachable || stalled))
+                {
+                    // No player kill, credits or splitting variants on a failed recovery.
+                    GameLog.Warn("Waves", $"Removing stranded {e.Definition.ContentId} after two failed recoveries at {pos}.");
+                    Forget(e);
+                    e.Kill();
+                    continue;
+                }
                 int first = Random.Range(0, Anchors.Count);
                 for (int t = 0; t < 32; t++)
                 {
                     Vector3 anchor = Anchors[(first + t) % Anchors.Count];
                     float a = Random.value * Mathf.PI * 2f;
-                    float d = t < 12 ? Random.Range(12f, 22f) : Random.Range(6f, 12f);
-                    float minDistance = t < 12 ? 9f : 5f;
+                    float d = verifyTail ? Random.Range(6f, 10f) : t < 12 ? Random.Range(12f, 22f) : Random.Range(6f, 12f);
+                    float minDistance = !verifyTail && t < 12 ? 9f : 5f;
                     Vector3 p = anchor + new Vector3(Mathf.Cos(a) * d, 0f, Mathf.Sin(a) * d);
                     if (!NavMesh.SamplePosition(p, out NavMeshHit hit, 2.5f, NavMesh.AllAreas)) continue;
                     if (Mathf.Abs(hit.position.y - anchor.y) > 3f) continue; // same floor
@@ -222,32 +265,36 @@ namespace Deadfall.Encounters
                     // Must be able to walk to the squad from there (not another sealed closet or a closed sector).
                     if (!NavMesh.CalculatePath(hit.position, anchor, NavMesh.AllAreas, path)
                         || path.status != NavMeshPathStatus.PathComplete) continue;
+                    if (verifyTail && t < 20 && NavMesh.Raycast(hit.position, anchor, out _, NavMesh.AllAreas)) continue;
                     if (e.Relocate(hit.position)) { moved++; break; }
                 }
+                if (verifyTail) Track(e, tracked ? prior.Attempts + 1 : 1);
             }
             _cullBuffer.Clear();
             return moved;
         }
+
+        private void Track(Enemy e, int attempts) =>
+            _tail[e] = new TailCheck { Slot = e.SlotId, Position = e.transform.position, Attempts = attempts };
 
         public void Tick(double now)
         {
             // A map teardown can return enemies to the pool without awarding a kill.
             _alive.RemoveWhere(e => !e || !e.isActiveAndEnabled || !e.IsAlive);
             if (_plan == null) return;
-            // Check a stranded final group before the general no-kill timeout. Wait
-            // for barricade attacks and carving to settle, and spare reachable enemies.
             if (AllSpawned)
             {
-                if (_lastTailCount != Alive)
+                if (Alive == 0 || Alive > TailSize) _tail.Clear();
+                else if (_tail.Count == 0)
                 {
-                    _lastTailCount = Alive;
-                    _checkPathsAt = now + 12;
+                    foreach (Enemy enemy in _alive) Track(enemy, 0);
+                    _checkPathsAt = now + TailGrace;
                 }
-                if (Alive > 0 && Alive <= 5 && now >= _checkPathsAt)
+                else if (now >= _checkPathsAt)
                 {
-                    _checkPathsAt = now + 12;
-                    int rescued = RegroupStragglers(unreachableOnly: true);
-                    if (rescued > 0) GameLog.Info("Waves", $"Recovered {rescued} unreachable enemies of {Alive} remaining.");
+                    _checkPathsAt = now + VerifyDelay;
+                    int moved = Regroup(unreachableOnly: true, verifyTail: true);
+                    if (moved > 0) GameLog.Info("Waves", $"Relocated {moved} of {Alive} remaining. Verifying pursuit in {VerifyDelay} s.");
                 }
                 return;
             }
@@ -339,8 +386,15 @@ namespace Deadfall.Encounters
         /// Splitting variants). Ignores the surge's concurrency but not the global cap. Returns how many spawned.
         /// </summary>
         public int SpawnNear(EnemyDefinition def, Vector3 center, int count, float minRadius = 1f, float maxRadius = 4f,
-            List<Enemy> spawnedInto = null)
+            List<Enemy> spawnedInto = null, bool requireRoute = false)
         {
+            NavMeshPath path = null;
+            if (requireRoute)
+            {
+                CollectAnchors();
+                if (Anchors.Count == 0) return 0;
+                path = new NavMeshPath();
+            }
             EnemyManager manager = EnemyManager.Current;
             if (manager == null || def == null) return 0;
             float health = _plan != null ? _plan.HealthScale : 1f;
@@ -350,6 +404,12 @@ namespace Deadfall.Encounters
                 float angle = _rng.Range(0f, Mathf.PI * 2f);
                 float dist = _rng.Range(minRadius, maxRadius);
                 Vector3 pos = center + new Vector3(Mathf.Cos(angle) * dist, 0f, Mathf.Sin(angle) * dist);
+                if (requireRoute)
+                {
+                    if (!NavMesh.SamplePosition(pos, out var hit, 3f, NavMesh.AllAreas)) continue;
+                    if (!CanReachSquad(hit.position, path)) continue;
+                    pos = hit.position;
+                }
                 Enemy e = manager.Spawn(def, pos, angle * Mathf.Rad2Deg, health);
                 if (e == null) continue;
                 e.Alert();
@@ -364,8 +424,15 @@ namespace Deadfall.Encounters
         /// Lull ambush: spawns at the closest spawn points the squad can't see (breach closets on generated maps), at
         /// least <see cref="CloseMinPlayerDistance"/> away. They count toward the coming surge. Returns how many spawned.
         /// </summary>
-        public int SpawnAmbush(EnemyDefinition def, int count, List<Enemy> spawnedInto = null)
+        public int SpawnAmbush(EnemyDefinition def, int count, List<Enemy> spawnedInto = null, bool requireRoute = false)
         {
+            NavMeshPath path = null;
+            if (requireRoute)
+            {
+                CollectAnchors();
+                if (Anchors.Count == 0) return 0;
+                path = new NavMeshPath();
+            }
             EnemyManager manager = EnemyManager.Current;
             if (manager == null || def == null || _points.Count == 0) return 0;
             CollectPlayers();

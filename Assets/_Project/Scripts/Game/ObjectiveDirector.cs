@@ -354,13 +354,15 @@ namespace Deadfall.Game
             double now = Time.timeAsDouble;
             if (now < _nextNestSpawn) return;
             _nextNestSpawn = now + ObjectiveRules.NestSpawnSeconds;
+            // Let the squad finish the tail. Optional nests must not refill it between kills.
+            if (_waves.Director.Remaining <= SpawnDirector.TailSize) return;
             _nestSpawns.RemoveWhere(e => e == null || !e.IsAlive);
             foreach (ObjectiveNest n in _nests.Values)
             {
                 if (n == null || !n.IsAlive || _nestSpawns.Count >= ObjectiveRules.NestMaxAlive) continue;
                 // Births count toward the surge, so the squad can't ignore the nest forever.
                 _born.Clear();
-                _waves.Director.SpawnNear(PrototypeEnemies.Creeper, n.transform.position, 1, 1.5f, 3f, _born);
+                _waves.Director.SpawnNear(PrototypeEnemies.Creeper, n.transform.position, 1, 1.5f, 3f, _born, requireRoute: true);
                 foreach (Enemy e in _born) _nestSpawns.Add(e);
             }
         }

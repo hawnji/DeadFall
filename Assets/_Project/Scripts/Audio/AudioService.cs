@@ -51,6 +51,9 @@ namespace Deadfall.Audio
         {
             if (GameAudio.Sink is AudioService) return;
             GameBootstrap.Initialize();
+            // Background test players should never create music or sound effect sources.
+            if (System.Array.Exists(System.Environment.GetCommandLineArgs(),
+                arg => string.Equals(arg, "-noaudio", System.StringComparison.OrdinalIgnoreCase))) return;
             var go = new GameObject("[AudioService]");
             DontDestroyOnLoad(go);
             go.AddComponent<AudioService>();

@@ -297,9 +297,11 @@ namespace Deadfall.Tests.PlayMode
                 && path.status == NavMeshPathStatus.PathComplete;
             var director = new SpawnDirector(new[] { PrototypeEnemies.Husk });
             var plan = new SurgePlan { Surge = 1, Concurrency = 5, HealthScale = 1 };
+            Vector3 sealedRoom = default;
             foreach (var point in map.EnemySpawns)
             {
                 if (!NavMesh.SamplePosition(point.Position, out var hit, 1, NavMesh.AllAreas) || Reachable(hit.position)) continue;
+                sealedRoom = hit.position;
                 director.AddPoint(point.Position, 0, true, map.Breaches[point.Breach]);
                 plan.Spawns.Add(PrototypeEnemies.Husk.ContentId);
                 if (plan.Spawns.Count == 5) break;
@@ -312,6 +314,24 @@ namespace Deadfall.Tests.PlayMode
             var enemies = manager.GetComponentsInChildren<Enemy>();
             Assert.AreEqual(5, enemies.Length);
             foreach (var enemy in enemies) Assert.IsTrue(Reachable(enemy.transform.position));
+
+            // Simulate a second door closing after recovery. Other kills must not restart the grace period.
+            for (int i = 1; i < enemies.Length; i++)
+            {
+                director.Forget(enemies[i]);
+                enemies[i].Kill();
+            }
+            Assert.IsTrue(enemies[0].Relocate(sealedRoom));
+            director.Tick(26.1);
+            Assert.IsTrue(enemies[0].IsAlive && Reachable(enemies[0].transform.position));
+            Assert.IsTrue(enemies[0].Relocate(sealedRoom));
+            director.Tick(31.2);
+            Assert.AreEqual(0, director.Remaining);
+            Assert.IsFalse(enemies[0].IsAlive);
+
+            // A nest may reinforce an open room but never a disconnected one.
+            Assert.AreEqual(0, director.SpawnNear(PrototypeEnemies.Creeper, sealedRoom, 1, 0, 0, requireRoute: true));
+            Assert.AreEqual(1, director.SpawnNear(PrototypeEnemies.Creeper, floor.position, 1, 0, 0, requireRoute: true));
         }
 
         [Test]

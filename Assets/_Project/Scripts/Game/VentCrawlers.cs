@@ -23,10 +23,15 @@ namespace Deadfall.Game
         private DeterministicRandom _rng = new DeterministicRandom(0x7E47UL);
         private SessionService _session;
         private float _timer;
+        private NavMeshPath _exitPath;
 
         private bool IsAuthority => _session == null || _session.Role != SessionRole.Client;
 
-        private void Awake() => _session = SessionService.Instance;
+        private void Awake()
+        {
+            _session = SessionService.Instance;
+            _exitPath = new NavMeshPath();
+        }
 
         private void Update()
         {
@@ -87,6 +92,10 @@ namespace Deadfall.Game
             }
             if (exit < 0 || !VentRules.ShouldDive(toTarget, toGrate, exitToTarget)) return;
             Vector3 from = Floor(vents[entry].Position), to = Floor(vents[exit].Position);
+            // An open sector can still contain rooms cut off by a closed door.
+            if (!NavMesh.SamplePosition(targetPos, out var goal, 2f, NavMesh.AllAreas)
+                || !NavMesh.CalculatePath(to, goal.position, NavMesh.AllAreas, _exitPath)
+                || _exitPath.status != NavMeshPathStatus.PathComplete) return;
             float travel = VentRules.TravelSeconds(Vector3.Distance(from, to));
             var built = map.Map;
             if (!e.EnterVent(from, to, travel, seconds =>

@@ -911,9 +911,12 @@ namespace Deadfall.Enemies
         {
             if (!IsAlive || _mirrored || !_agent.enabled || _ventStage != 0) return false;
             if (!_agent.Warp(position)) return false;
-            _closet = null;
-            _homeBlocker = null;
-            _target = null;
+            _agent.ResetPath();
+            _agent.isStopped = false;
+            _moving = true;
+            _detouring = _checkCorners = false;
+            ClearSpawnReferences();
+            _brain.Alert();
             _knockRemaining = 0f;
             _dodgeRemaining = 0f;
             return true;
