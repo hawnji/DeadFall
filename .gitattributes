@@ -33,3 +33,5 @@ Assets/_Project/Resources/Music/*.ogg -filter -diff -merge binary
 Assets/_Project/Resources/Textures/*.png -filter -diff -merge binary
 Assets/_Project/Resources/Textures/UI/*.png -filter -diff -merge binary
 Assets/_Project/Resources/Textures/Models/*.png -filter -diff -merge binary
+# Launcher art is stored in plain git so raw GitHub URLs serve the actual image.
+docs/launcher/*.png -filter -diff -merge binary
